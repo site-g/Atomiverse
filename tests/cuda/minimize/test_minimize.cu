@@ -112,7 +112,7 @@ constexpr double kEps = 0.0104; // [eV]
 constexpr double kSigma = 3.4;  // [Å]
 constexpr double kCutoff = 6.0; // [Å]
 constexpr double kSkin = 0.3;   // [Å]
-const double kTol = atv_test::tolerance<cuda::pos_t>(
+const double kTol = atv_test::tolerance<ATV::cuda::pos_t>(
     1e-8, 2 * 24.0); // Two coordinate roundings at |x| < 24 Å.
 
 /// @brief Ten argon atoms on a compressed, slightly sheared 3.5 Å lattice:

@@ -7,7 +7,9 @@ SSH access. This tool owns its whole life cycle and nothing else:
     image                 build the devbox image (tools/devbox/image) with molq-image
     pools [--gpus N]      GPU resource groups that can host a devbox now
     up NAME [--pool P]    create a devbox, install an SSH key, register molq
-                          cluster "atv-NAME" (SSH transport, shell scheduler)
+                          cluster "atv-NAME" (SSH transport, shell scheduler);
+                          --gpus 0 --pool c9965-1t-base makes a CPU-only box
+                          for CUDA builds (never compile on a GPU box)
     sync NAME             mirror this checkout (and ../molpy) onto it with
                           molq transfer (rsync over the molq SSH transport),
                           and its source identity (git, read here) as
@@ -262,6 +264,8 @@ def cmd_up(args: argparse.Namespace) -> None:
     if state_path(name).exists():
         raise Failure(f"{name!r} exists already (down it first)")
     pool = args.pool
+    if pool == "auto" and args.gpus == 0:
+        raise Failure("a CPU-only devbox (--gpus 0) needs --pool, e.g. c9965-1t-base")
     if pool == "auto":
         ranked = [row for row in pools(args.gpus) if row[0] >= args.gpus]
         if not ranked:
@@ -308,7 +312,10 @@ def cmd_up(args: argparse.Namespace) -> None:
     save(name, record)
     install_key(host, int(port), field(text, "Secret") or "", public)
     write_ssh_alias(name, host, int(port))
-    gpu = run(["ssh", alias(name), "nvidia-smi --query-gpu=name,compute_cap,memory.total --format=csv,noheader"]).stdout.strip()
+    # A CPU-only box (--gpus 0) runs the same image: nvcc builds CUDA there,
+    # only nothing can execute on a device.
+    gpu = (run(["ssh", alias(name), "nvidia-smi --query-gpu=name,compute_cap,memory.total --format=csv,noheader"]).stdout.strip()
+           if args.gpus else f"no GPU ({args.cpus} CPUs)")
     record["gpu"] = gpu
     molq("cluster", "register", "--definition", json.dumps({
         "name": alias(name), "scheduler": "shell",
