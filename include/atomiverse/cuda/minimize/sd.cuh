@@ -13,14 +13,13 @@
 ///   search_direction (SD step) -> line_search -> force ->
 ///   convergence_check -> end_of_step
 ///
-/// At step 0 forces are zero (from initialization), so no movement
-/// occurs. From step 1 onward, atoms move downhill using forces from the
-/// previous iteration.
+/// The first move uses the prepared forces. Later moves use forces evaluated
+/// at the previous iteration’s geometry.
 ///
 /// ## It measures, it does not decide
 ///
 /// At `convergence_check` it runs the shared `ConvCheck` reduction and PUBLISHES the
-/// force + energy metrics into `ctx.runtime.loop.metrics`, where the loop's
+/// force + energy metrics into the loop’s device metrics, where the loop's
 /// `cuda::Criterion`s judge them. It keeps no previous geometry (the step is applied
 /// in place, with nothing to roll back to), so it measures **no displacement** and says
 /// so — `has_displacement = false` — and `cuda::ForceConverged` then simply leaves the
@@ -96,20 +95,11 @@ class SteepestDescent : public cuda::Optimizer {
     /// @return alpha [fs].
     double alpha() const { return alpha_; }
 
-    /// @brief Max force magnitude at the latest convergence check [eV/Angstrom].
-    double max_force() const { return conv_.max_force(); }
-
-    /// @brief Per-step optimization trace.
-    const std::vector<ATV::minimizer::OptRecord>& trace() const {
-        return trace_;
-    }
-
   private:
     double alpha_;    ///< Step size (pseudo-timestep) [fs].
     BigInt step_ = 0; ///< Optimizer step counter.
 
     ConvCheck conv_; ///< Metric reduction (publishes; never decides).
-    std::vector<ATV::minimizer::OptRecord> trace_; ///< Per-step diagnostics.
 };
 
 } // namespace minimizer

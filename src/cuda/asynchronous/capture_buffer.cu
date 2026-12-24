@@ -23,6 +23,7 @@
 #include "atomiverse/cuda/asynchronous/async_consumer.cuh"
 #include "atomiverse/cuda/device/error.cuh"
 #include "atomiverse/cuda/device/launch.cuh"
+#include "atomiverse/cuda/driver/termination.cuh"
 #include "atomiverse/cuda/frame/precision.cuh"
 #include "atomiverse/cuda/frame/types.cuh"
 
@@ -38,11 +39,13 @@ struct Control {
     u64 captures = 0;    ///< Captures opened so far.
     u64 slot = 0;        ///< Slot of the newest capture.
     long long last = -1; ///< Label of the newest capture.
-    int fresh = 0;       ///< 1: this launch opened the capture (packs it).
+    bool omitted = false;
+    int fresh = 0; ///< 1: this launch opened the capture (packs it).
 };
 
 /// @brief Frozen per-frame scalars at the head of every slot.
 struct SlotHeader {
+    bool omitted[CaptureLedger::kMaxConsumers] = {};
     long long step = 0;
     double cell[9] = {};
     SystemScalars scalars{};
@@ -85,6 +88,7 @@ Layout make_layout(int n, CaptureColumns c, std::uint64_t payload) {
 /// Completion words, one per consumer, each on its own cache line.
 struct alignas(64) Word {
     u64 value = 0;
+    long long last_live = -1;
 };
 
 // ── Kernels (compute stream; captured into the step graph) ─────────────────
@@ -98,8 +102,15 @@ struct alignas(64) Word {
 /// opened passes `force`. Every opened capture was admitted by the host
 /// against the budget, so slot `captures % capacity` is free.
 __global__ void acquire_k(Control* c, const long long* step, long long offset,
-                          int force, u64 capacity) {
+                          int force, u64 capacity,
+                          const Termination::Record* record, Word* consumer,
+                          bool final) {
     const long long label = (step ? *step : 0) + offset;
+    c->omitted = record
+                 && ((!live(record) && label > record->iterations)
+                     || (final && consumer->last_live == label));
+    if (!c->omitted)
+        consumer->last_live = label;
     if (force || label != c->last) {
         c->slot = c->captures % capacity;
         c->captures += 1;
@@ -115,12 +126,17 @@ __global__ void acquire_k(Control* c, const long long* step, long long offset,
 __global__ void pack_k(const Control* __restrict__ c,
                        unsigned char* __restrict__ buffer, Layout L,
                        Frame::Atoms a, const geom_t* __restrict__ cell,
-                       const SystemScalars* __restrict__ scalars, int n) {
-    if (!c->fresh)
-        return;
+                       const SystemScalars* __restrict__ scalars, int n,
+                       int id) {
     unsigned char* base = buffer + static_cast<std::size_t>(c->slot) * L.bytes;
     const auto un = static_cast<std::size_t>(n);
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i == 0) {
+        reinterpret_cast<SlotHeader*>(base)->omitted[id] = c->omitted;
+        __threadfence_system();
+    }
+    if (!c->fresh)
+        return;
     if (i == 0) {
         auto* h = reinterpret_cast<SlotHeader*>(base);
         h->step = c->last;
@@ -406,8 +422,8 @@ CaptureLedger::Join CaptureBuffer::join(AsyncConsumer& consumer, long long step,
 }
 
 void CaptureBuffer::launch(AsyncConsumer& consumer, const LaunchContext& ctx,
-                           const long long* step, long long offset,
-                           bool force) {
+                           const long long* step, long long offset, bool force,
+                           bool final) {
     Impl& s = *impl_;
     if (!s.control)
         throw std::logic_error("cuda::CaptureBuffer: launch before ensure()");
@@ -416,11 +432,14 @@ void CaptureBuffer::launch(AsyncConsumer& consumer, const LaunchContext& ctx,
         throw std::logic_error("cuda::CaptureBuffer: " + consumer.capture_name()
                                + " is not subscribed");
     auto stream = static_cast<cudaStream_t>(ctx.runtime.stream);
-    acquire_k<<<1, 1, 0, stream>>>(s.control, step, offset, force ? 1 : 0,
-                                   s.capacity);
+    acquire_k<<<1, 1, 0, stream>>>(
+        s.control, step, offset, force ? 1 : 0, s.capacity,
+        ctx.runtime.loop.termination ? ctx.runtime.loop.termination->record()
+                                     : nullptr,
+        &s.words_dev[id], final);
     pack_k<<<grid_size(s.n), kDefaultBlock, 0, stream>>>(
         s.control, s.buffer_dev, s.layout, ctx.frame.atoms, ctx.frame.box,
-        ctx.frame.scalars, s.n);
+        ctx.frame.scalars, s.n, id);
     const auto uid = static_cast<std::size_t>(id);
     if (s.payload_bytes[uid] > 0) {
         const void* src = consumer.payload_source(ctx);
@@ -448,6 +467,7 @@ CaptureView CaptureBuffer::view(const AsyncConsumer& consumer,
     const auto* h = reinterpret_cast<const SlotHeader*>(base);
     const auto un = static_cast<std::size_t>(s.n);
     CaptureView v;
+    v.omitted = h->omitted[ledger_.id_of(consumer)];
     v.step = ticket.step;
     v.kind = ticket.kind;
     v.n_atoms = s.n;
@@ -542,7 +562,7 @@ void AsyncConsumer::capture_now(const LaunchContext& ctx, BigInt step,
     last_step_ = step;
     // Eager: the host knows whether it opened the capture.
     buffer_->launch(*this, ctx, nullptr, static_cast<long long>(step),
-                    join.opened);
+                    join.opened, kind == CaptureKind::final_state);
 }
 
 void AsyncConsumer::setup_output(const LaunchContext& ctx) {
@@ -559,6 +579,9 @@ void AsyncConsumer::setup_output(const LaunchContext& ctx) {
 void AsyncConsumer::final_output(const LaunchContext& ctx) {
     // LAMMPS src/min.cpp Min::run, e8c4c278a8: the final state of a
     // minimization stopped early, unless already written.
+    // Equality with the terminal count guarantees this consumer's last
+    // admission was live. Its ledger slot may still be open and being read.
+    // After any later admission the device compares the last live label.
     if (ctx.step == last_step_)
         return;
     capture_now(ctx, ctx.step, CaptureKind::final_state);
@@ -577,7 +600,9 @@ void AsyncConsumer::destroy(const DestroyContext& ctx) {
 }
 
 void AsyncConsumer::consume_capture(const CaptureTicket& ticket) {
-    consume(buffer_->view(*this, ticket));
+    const auto sample = buffer_->view(*this, ticket);
+    if (!sample.omitted)
+        consume(sample);
 }
 
 } // namespace cuda

@@ -12,6 +12,9 @@
 
 #include <gtest/gtest.h>
 
+#include "atomiverse/cuda/device/error.cuh"
+#include "atomiverse/cuda/driver/termination.cuh"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -451,4 +454,45 @@ TEST(CaptureBuffer, CheckStopsRunPromptlyOnConsumerFailure) {
     }
     EXPECT_EQ(failing.steps, (std::vector<BigInt>{0, 1, 2}));
     EXPECT_LT(fast.steps.size(), 100u) << "stopped within a few steps";
+}
+
+TEST(CaptureBuffer, LaunchOmitsPostLatchAndDuplicateFinalSamplesPerConsumer) {
+    cuda::Backend backend;
+    backend.init();
+    auto host = make_frame();
+    backend.materialize(host);
+    auto& ctx = backend.context();
+    auto& frame = backend.frame();
+    cuda::Termination termination({});
+    ctx.loop.termination = &termination;
+    termination.arm(ctx.stream);
+    Probe due("due", 1), off("off", 2);
+    due.build({ctx, frame});
+    off.build({ctx, frame});
+    auto& buffer = backend.capture();
+    buffer.ensure({ctx, frame});
+    auto capture = [&](Probe& probe, long long label, bool final) {
+        const auto kind = final ? CaptureKind::final_state : CaptureKind::step;
+        const auto ticket = buffer.join(probe, label, kind);
+        buffer.launch(probe, {ctx, frame, 0, label}, nullptr, label,
+                      ticket.opened, final);
+    };
+    capture(due, 1, false);
+    cuda::Termination::Record record{};
+    record.state = cuda::Termination::stopped;
+    record.iterations = 1;
+    ATV_CUDA_CHECK(cudaMemcpyAsync(termination.record(), &record,
+                                   sizeof(record), cudaMemcpyHostToDevice,
+                                   static_cast<cudaStream_t>(ctx.stream)));
+    capture(due, 2, false);
+    capture(off, 2, false);
+    capture(due, 1, true);
+    capture(off, 1, true);
+    backend.sync();
+    buffer.drain(true);
+    EXPECT_EQ(due.steps, (std::vector<BigInt>{1}));
+    EXPECT_EQ(off.steps, (std::vector<BigInt>{1}));
+    due.destroy({ctx, frame});
+    off.destroy({ctx, frame});
+    backend.shutdown();
 }

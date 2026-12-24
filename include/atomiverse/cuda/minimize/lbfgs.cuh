@@ -13,17 +13,9 @@
 /// one. The recursion launches a fixed `2 memory + 1` vector passes (each
 /// update fused with the next inner product, y·y cached per pair; passes
 /// beyond the stored count exit at once), so the launch sequence does not
-/// depend on device state. Host touch points per iteration:
-///   - `convergence_check` runs the shared `ConvCheck` bridge (the
-///     metrics must reach the host, where the driver polls its
-///     handlers).
-///   - The optional Armijo line search decides on the device: the
-///     direction graph opens it (origin slope and energy), and each bounded
-///     trial — one force evaluation, then the device verdict and the next
-///     trial's move, replayed as a graph — ends in one stream sync after
-///     which the host reads the verdict from a mapped host word (the CUDA
-///     RHF convergence-flag pattern). No scalar is copied back; all
-///     geometry and force arrays stay on device.
+/// depend on device state.
+/// Armijo trials accept, contract or restore the origin on the device.
+/// Exhausting the trial budget requests an unconverged loop stop.
 ///
 /// **Tolerances are not here.** They belong to the termination policy —
 /// `cuda::ForceConverged`, which `cuda::minimizer::Minimize` attaches by default and
@@ -111,16 +103,8 @@ class LBFGS : public cuda::Optimizer {
     /// @brief Dispatch direction, finite Armijo search, or convergence measurement.
     void launch(const LaunchContext& ctx) override;
 
-    /// @brief Release all device + pinned buffers.
+    /// @brief Release the history, graphs and device scratch.
     void destroy(const DestroyContext& ctx) override;
-
-    /// @brief Max force magnitude at the latest convergence check.
-    double max_force() const { return conv_.max_force(); }
-
-    /// @brief Per-step optimization trace.
-    const std::vector<ATV::minimizer::OptRecord>& trace() const {
-        return trace_;
-    }
 
   private:
     int memory_;    ///< Correction-pair capacity.
@@ -157,13 +141,14 @@ class LBFGS : public cuda::Optimizer {
     acc_t* d_ls_ =
         nullptr; ///< Device {trial α, g·d, origin energy} line-search scalars.
     void* d_line_state_ = nullptr; ///< Device line-search state.
-    int* h_verdict_ = nullptr;     ///< Mapped host word: the device verdict.
-    int* d_verdict_ = nullptr;     ///< Device alias of `h_verdict_`.
+    int origin_error_ = 0, energy_error_ = 0, exhausted_ = 0;
+    Frame* frame_ = nullptr;
+    Context* runtime_ = nullptr;
+    static void trial_tail_(void* owner, void* stream);
+    void direction_(const LaunchContext& ctx, bool with_pair);
     /// The search-direction iteration, captured once without and once with
     /// a candidate pair.
     GraphRing graphs_[2];
-    /// One line-search verdict (judge + next trial's move).
-    GraphRing trial_graph_;
 
     BigInt step_ = 0;
     bool has_prev_ = false;
@@ -175,7 +160,6 @@ class LBFGS : public cuda::Optimizer {
     double ls_min_alpha_ = 1e-6;
 
     ConvCheck conv_;
-    std::vector<ATV::minimizer::OptRecord> trace_;
 };
 
 } // namespace minimizer

@@ -22,7 +22,7 @@
 /// Algorithms are hot-swappable components, not driver subclasses:
 /// `cuda::minimizer::SteepestDescent`, `cuda::minimizer::CG` and
 /// `cuda::minimizer::LBFGS` are Optimizer components plugged in via `add()`. Each of
-/// them **measures and publishes** into `ctx.runtime.loop.metrics` (via the shared
+/// them **measures and publishes** into the loop’s device metrics (via the shared
 /// `cuda::minimizer::ConvCheck`) and **decides nothing** — the handler decides. This
 /// mirrors `cpu::minimizer::Minimize` exactly.
 ///
@@ -86,9 +86,10 @@ class Minimize : public cuda::Driver<ATV::minimizer::Phase> {
 
     /// @brief Iterate to convergence, or up to `max_iter` iterations.
     ///
-    /// The Optimizer PUBLISHED its metrics during the step; the handlers judge them
-    /// here. Neither `CG` nor `LBFGS` decides its own convergence any more — which is
-    /// why a nested optimizer can no longer stop this loop.
+    /// The optimizer publishes metrics on the stream. Criteria judge them
+    /// there, and the loop counts and latches its first terminal iteration.
+    /// Queued iterations preserve the latched geometry. The host retrieves
+    /// the count and reason at the end of the run.
     ///
     /// @param frame Host-resident system state; transferred H2D, minimized
     ///        on the device, retrieved D2H, updated in place.
@@ -101,12 +102,15 @@ class Minimize : public cuda::Driver<ATV::minimizer::Phase> {
         try {
             setup_pass(frame);
             this->backend_->prepare_run();
-            // Enqueue only: the caller (the L-BFGS line search) judges the
-            // trial on the device, the force fault included.
-            this->backend_->context().opt.reeval_forces = [this](bool) {
-                const int phase = slot_of(ATV::minimizer::Phase::force);
-                this->backend_->execute_phases(0, phase, phase + 1);
+            auto& opt = this->backend_->context().opt;
+            opt.backend = this->backend_.get();
+            opt.trial_loop = [](void* backend, int limit, const int* pending,
+                                OptimizationServices::Tail tail, void* owner) {
+                static_cast<Backend*>(backend)->trial_loop(limit, pending, tail,
+                                                           owner);
             };
+            if (opt.prepare)
+                opt.prepare(opt.owner, *this->backend_);
             // LAMMPS src/min.cpp Min::setup → Output::setup, e8c4c278a8
             // (Copyright (2003) Sandia Corporation, GPL-2.0-only): the
             // initial state is written as step 0; iteration s ends at
@@ -115,23 +119,14 @@ class Minimize : public cuda::Driver<ATV::minimizer::Phase> {
             // it whatever the cadence (`samples_final_step`).
             this->backend_->setup_output(0);
             this->backend_->set_report_step(max_iter - 1);
-            BigInt iters = 0;
-            bool stopped = false;
-            for (BigInt s = 0; s < max_iter; ++s) {
-                this->mutable_outer_status().reset();
+            for (BigInt s = 0; s < max_iter && !termination_->observed(); ++s) {
                 step_once(s);
-                ++iters;
-                if (this->poll_criteria_(s) != Verdict::Continue) {
-                    stopped = true;
-                    break;
-                }
+                judge_on_device_();
             }
             this->backend_->set_report_step(-1);
-            // LAMMPS Min::run: a stop before MAXITER forces output of the
-            // final state (dumps and thermo, each unless already written).
-            // The verdict is host-side already; this enqueues device work
-            // and reads nothing back.
-            if (stopped)
+            this->backend_->sync();
+            const auto iters = read_termination_();
+            if (status_.converged || status_.stop_requested)
                 this->backend_->final_output(iters);
             teardown_pass(frame);
             return iters;
@@ -170,6 +165,7 @@ class Minimize : public cuda::Driver<ATV::minimizer::Phase> {
     Minimize& set_optimizer(O&) = delete;
 
   protected:
+    bool judges_on_device_() const override { return true; }
     /// @brief Optimizer + energy or force plugin.
     void validate_components() const override {
         this->require_optimizer();

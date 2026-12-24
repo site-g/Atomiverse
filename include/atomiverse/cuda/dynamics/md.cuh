@@ -7,8 +7,8 @@
 ///
 /// There is no `cuda::DynamicsDriver` category above it any more. **The step budget IS
 /// the termination**, so MD attaches no default `Criterion` — but it honours every
-/// handler the user attaches (`sim.add_criterion(cuda::StopOnNaN{})`, a wall-clock guard,
-/// a temperature halt), which is a thing that could not be expressed at all while "stop
+/// host-polled handler the user attaches (a wall-clock guard, a temperature halt;
+/// the device-judged `cuda::StopOnNaN` belongs to `cuda::minimizer::Minimize`), which is a thing that could not be expressed at all while "stop
 /// or not" was a private `if` inside a driver class.
 ///
 /// The constructor adds only infrastructure components — it contributes

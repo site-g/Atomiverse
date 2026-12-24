@@ -6,7 +6,7 @@
 /// `cuda::minimizer::LBFGS` / `SteepestDescent` inside
 /// `cuda::minimizer::Minimize`. Same outer contract as the CPU class —
 /// binds `search_direction` (computes and applies the step) and
-/// `convergence_check` (PUBLISHES its metrics into `ctx.runtime.loop.metrics`;
+/// `convergence_check` (PUBLISHES its metrics into `the loop’s device metrics`;
 /// a `cuda::Criterion` judges them — the component decides nothing).
 ///
 /// Algorithm (Polak-Ribière+):
@@ -22,7 +22,7 @@
 /// whose result the step kernel reads by pointer, the same
 /// device-scalar chaining as `cuda::md::NoseHoover`'s scale factor).
 /// The `convergence_check` phase is the shared `ConvCheck`
-/// host-dependent bridge (one pinned D2H + sync per iteration).
+/// device reduction and publication on the same stream.
 ///
 /// **Tolerances are not here.** They belong to the termination policy —
 /// `cuda::ForceConverged`, which `cuda::minimizer::Minimize` attaches by default and
@@ -98,14 +98,6 @@ class CG : public cuda::Optimizer {
     /// @brief Release all device buffers.
     void destroy(const DestroyContext& ctx) override;
 
-    /// @brief Max force magnitude at the latest convergence check.
-    double max_force() const { return conv_.max_force(); }
-
-    /// @brief Per-step optimization trace.
-    const std::vector<ATV::minimizer::OptRecord>& trace() const {
-        return trace_;
-    }
-
   private:
     double alpha0_; ///< Step size [Angstrom^2/eV].
 
@@ -122,7 +114,6 @@ class CG : public cuda::Optimizer {
     acc_t* d_pr_ = nullptr;      ///< Device {num, den, beta} reductions.
 
     ConvCheck conv_;
-    std::vector<ATV::minimizer::OptRecord> trace_;
 };
 
 } // namespace minimizer

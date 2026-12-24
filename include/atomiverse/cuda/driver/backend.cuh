@@ -106,6 +106,13 @@ class Backend {
     void execute_phases(const Plan<Component>& plan, BigInt step_idx,
                         int first_phase, int end_phase);
 
+    /// @brief Prepare a bounded device WHILE graph at setup when the force phase permits capture.
+    void prepare_trial_loop(int max_trials, const int* pending,
+                            OptimizationServices::Tail tail, void* owner);
+    /// @brief Enqueue a prepared trial search, or its bounded eager passes.
+    void trial_loop(int max_trials, const int* pending,
+                    OptimizationServices::Tail tail, void* owner);
+
     /// Stable mutation lock borrowed by mounted child drivers.
     const bool* mutation_lock() const { return &dispatching_; }
 
@@ -227,6 +234,14 @@ class Backend {
     /// One captured launch of a segment entry (event nodes + NVTX range).
     void launch_captured_(Component& component, LaunchContext& ctx, SiteId site,
                           cudaStream_t stream);
+    GraphRing trial_graph_;
+    int* trial_remaining_ = nullptr;
+    std::array<bool, 3> trial_requests_{};
+    int trial_limit_ = 0;
+    const int* trial_pending_ = nullptr;
+    OptimizationServices::Tail trial_tail_ = nullptr;
+    void* trial_owner_ = nullptr;
+    std::vector<std::uint64_t> trial_epochs_;
     bool walk_graphed_ = false;
     std::size_t walk_ordinal_ = 0;
 

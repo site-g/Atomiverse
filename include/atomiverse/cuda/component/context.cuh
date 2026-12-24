@@ -15,7 +15,6 @@
 #pragma once
 
 #include "atomiverse/core/precision.h"
-#include <functional>
 #include <type_traits>
 
 #include "atomiverse/core/evaluation_history.h"
@@ -32,6 +31,7 @@ struct PairList;
 class Backend;
 class CaptureBuffer;
 class EventRing;
+class Termination;
 
 /// @brief Classical force-pipeline services (publishers: `NeighborList`,
 ///        `PairLJCut::build`, the multi-GPU comm layer). Mirrors
@@ -97,8 +97,9 @@ struct LoopServices {
     IterationStatus* status = nullptr;
 
     /// @brief Where components publish what they measured, for handlers to judge.
-    /// `cuda::minimizer::ConvCheck` writes it after its one pinned D2H per iteration.
+    /// Used by host-polled loops. Device judges use the termination record.
     ConvergenceMetrics* metrics = nullptr;
+    Termination* termination = nullptr;
 };
 
 /// @brief Requests inherited by a nested loop on the same Backend.
@@ -120,10 +121,11 @@ struct ExecServices {
 };
 
 struct OptimizationServices {
-    /// Reentrant force-phase service owned by the active minimizer: enqueues
-    /// one force-phase evaluation on the stream (no sync, no fault check —
-    /// the caller judges the trial on the device).
-    std::function<void(bool)> reeval_forces;
+    using Tail = void (*)(void*, void*);
+    void (*trial_loop)(void*, int, const int*, Tail, void*) = nullptr;
+    void* backend = nullptr;
+    void (*prepare)(void*, Backend&) = nullptr;
+    void* owner = nullptr;
 };
 
 /// @brief CUDA execution context passed to components via
