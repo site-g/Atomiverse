@@ -327,6 +327,12 @@ def cmd_sync(args: argparse.Namespace) -> None:
     for source, dest in trees:
         options = ["-a", "--delete", "--info=stats1"]
         options += [f"--exclude={pattern}" for pattern in SYNC_EXCLUDES]
+        if dest == "Atomiverse":
+            # The copy carries its revision in .atv-source-commit
+            # (cmake/AtvSourceStamp.cmake), not a .git: a linked worktree's
+            # .git file points at this host, and a mirrored .git directory
+            # keeps an older HEAD than the files a later sync sends.
+            options.append("--exclude=/.git")
         with tempfile.TemporaryDirectory() as tmp:
             if (source / ".gitignore").exists():
                 # Every source file git lists is included before .gitignore
@@ -340,7 +346,25 @@ def cmd_sync(args: argparse.Namespace) -> None:
         sent = re.search(r"Total transferred file size: ([\d,]+)", stats)
         print(f"{dest}: synced to {record['cluster']}:{REMOTE_ROOT}/{dest}"
               + (f" ({sent.group(1)} bytes transferred)" if sent else ""))
+    send_source_stamp(record, args.deadline)
     send_source_manifest(record, args.deadline)
+
+
+def send_source_stamp(record: dict, deadline: int) -> None:
+    """Write REMOTE_ROOT/Atomiverse/.atv-source-commit (`<commit> clean|dirty`,
+    the format cmake/AtvSourceStamp.cmake reads) and drop any .git an earlier
+    sync left in the copy, so the build stamps the revision synced here."""
+    commit = run(["git", "-C", str(ROOT), "rev-parse", "HEAD"]).stdout.strip()
+    changes = run(["git", "-C", str(ROOT), "status", "--porcelain",
+                   "--untracked-files=no"]).stdout.strip()
+    tree = f"{REMOTE_ROOT}/Atomiverse"
+    run(["ssh", alias(record["name"]), f"rm -rf {tree}/.git"])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / ".atv-source-commit"
+        path.write_text(f"{commit} {'dirty' if changes else 'clean'}\n")
+        molq("transfer", "--transfer-deadline", str(deadline), "-a", str(path),
+             f"{record['cluster']}:{tree}/.atv-source-commit")
+    print(f"source stamp: {record['cluster']}:{tree}/.atv-source-commit ({commit[:12]})")
 
 
 def source_file_rules(source: Path) -> str:
