@@ -175,6 +175,7 @@ struct DavidsonState {
     double tolerance;
     int seeds, guesses;
     bool predicting = false, poor = false;
+    int expanding = 0;
 };
 
 // Keep the projected matrix a fixed size without reading rank back to the
@@ -392,11 +393,36 @@ __global__ void restore_seeds(const DavidsonState* state, int size,
     }
 }
 
+// As in DavidsonSolver::step, reserve space only for unconverged
+// directions. Restarting when a full block would overflow discards useful
+// Ritz directions and changes the SCF trajectory near the residual cutoff.
+__global__ void count_expansion(DavidsonState* state, int ng, int bands,
+                                int capacity, const cuDoubleComplex* ritz,
+                                const cuDoubleComplex* hritz,
+                                const double* eps) {
+    if (state->frozen || capacity == ng || state->active + bands <= capacity)
+        return;
+    using Reduction = cub::BlockReduce<double, kBlock>;
+    __shared__ Reduction::TempStorage storage;
+    const int b = blockIdx.x;
+    double sum = 0;
+    for (int i = threadIdx.x; i < ng; i += kBlock) {
+        const auto j = size_t(b) * ng + i;
+        const double x = hritz[j].x - eps[b] * ritz[j].x;
+        const double y = hritz[j].y - eps[b] * ritz[j].y;
+        sum += x * x + y * y;
+    }
+    const double norm2 = Reduction(storage).Sum(sum);
+    if (!threadIdx.x && norm2 > state->tolerance * state->tolerance)
+        atomicAdd(&state->expanding, 1);
+}
+
 __global__ void restart_panel(const DavidsonState* state, int ng, int bands,
                               int capacity, const cuDoubleComplex* ritz,
                               const cuDoubleComplex* hritz,
                               cuDoubleComplex* basis, cuDoubleComplex* image) {
-    if (capacity == ng || state->active + bands <= capacity || state->frozen)
+    if (capacity == ng || state->active + state->expanding <= capacity
+        || state->frozen)
         return;
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index < capacity * ng) {
@@ -407,7 +433,7 @@ __global__ void restart_panel(const DavidsonState* state, int ng, int bands,
 
 __global__ void prepare_expansion(DavidsonState* state, int ng, int bands,
                                   int capacity) {
-    if (capacity < ng && state->active + bands > capacity) {
+    if (capacity < ng && state->active + state->expanding > capacity) {
         state->previous = state->active = bands;
         state->guesses = 0;
     }
@@ -695,7 +721,7 @@ __global__ void accept_direction(const double* norms, DavidsonState* state,
         state->poor = true;
     // As on the CPU, only the normalized, twice-projected norm decides
     // independence; the raw preconditioned size only has to be nonzero.
-    if (norms[0] >= state->tolerance && norms[1] > 0 && norms[2] >= 1e-12)
+    if (norms[0] > state->tolerance && norms[1] > 0 && norms[2] >= 1e-12)
         state->destination = state->active++;
 }
 
@@ -727,6 +753,7 @@ __global__ void append_images(int ng, const int* destinations,
 }
 
 __global__ void finish_round(DavidsonState* state, int bands) {
+    state->expanding = 0;
     state->predicting = false;
     if (state->poor) {
         state->guesses = bands;
@@ -962,6 +989,12 @@ void DeviceBandSolver::free_tables() {
 DeviceBandSolver::~DeviceBandSolver() { release(); }
 
 void DeviceBandSolver::release() noexcept {
+    if (capturing_) {
+        cudaGraph_t graph{};
+        cudaStreamEndCapture(stream_, &graph);
+    }
+    if (run_)
+        cudaGraphDestroy(run_);
     if (stream_)
         cudaStreamSynchronize(stream_);
     if (scf_graph_)
@@ -1378,7 +1411,9 @@ void DeviceBandSolver::solve(xt::xarray<AccReal>& eigenvalues, int max_iter) {
 void DeviceBandSolver::enqueue_solve(int max_iter, double tolerance,
                                      const cufftDoubleComplex* guesses) {
     initialize_panel(max_iter, tolerance, guesses);
-    if (sweeps_[bound_k_])
+    if (capturing_)
+        append_sweep(run_);
+    else if (sweeps_[bound_k_])
         ATV_CUDA_CHECK(cudaGraphLaunch(sweeps_[bound_k_], stream_));
     else
         for (int round = 0; round < std::min(max_iter, 40); ++round)
@@ -1485,14 +1520,6 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         || (channels != 1 && channels != 2) || ritz_spins_ < channels)
         throw std::invalid_argument("invalid PW smearing graph binding");
     bind_kpoint(0);
-    struct Run {
-        cudaGraph_t graph{};
-
-        ~Run() {
-            if (graph)
-                cudaGraphDestroy(graph);
-        }
-    } run;
     if (channels == 1)
         d_seed_backup_ = device_alloc<cufftDoubleComplex>(
             2 * std::size_t(ng_cap_) * cap_sub_);
@@ -1512,137 +1539,150 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
     auto* state = destination ? destination : d_fermi_;
     double* occupations = d_levels_ + levels;
     ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(FermiState), stream_));
-    ATV_CUDA_CHECK(cudaGraphCreate(&run.graph, 0));
+    ATV_CUDA_CHECK(cudaGraphCreate(&run_, 0));
     cudaGraphConditionalHandle outer;
     ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
-        &outer, run.graph, 1, cudaGraphCondAssignDefault));
+        &outer, run_, 1, cudaGraphCondAssignDefault));
     cudaGraphNodeParams params{};
     params.type = cudaGraphNodeTypeConditional;
     params.conditional.type = cudaGraphCondTypeWhile;
     params.conditional.size = 1;
     params.conditional.handle = outer;
     cudaGraphNode_t loop;
-    ATV_CUDA_CHECK(
-        cudaGraphAddNode(&loop, run.graph, nullptr, nullptr, 0, &params));
+    ATV_CUDA_CHECK(cudaGraphAddNode(&loop, run_, nullptr, nullptr, 0, &params));
     const auto body = params.conditional.phGraph_out[0];
-    bool capturing = false;
-    auto begin = [&](cudaGraph_t graph, cudaGraphNode_t* dependency = nullptr) {
-        ATV_CUDA_CHECK(cudaStreamBeginCaptureToGraph(
-            stream_, graph, dependency, nullptr, dependency ? 1 : 0,
-            cudaStreamCaptureModeThreadLocal));
-        capturing = true;
-    };
-    auto end = [&] {
-        cudaGraph_t captured{};
-        capturing = false;
-        ATV_CUDA_CHECK(cudaStreamEndCapture(stream_, &captured));
-    };
-    try {
-        begin(body);
-        if (channels == 2)
-            density.sync_total_rho();
-        density.hartree();
-        if (channels == 2)
-            density.exchange_correlation_spin();
-        else {
-            density.exchange_correlation(predictor, state, tolerance_, budget);
-            density.assemble_veff();
-        }
-        for (int spin = 0; spin < channels; ++spin) {
-            if (channels == 2)
-                density.assemble_veff_spin(spin);
-            for (int k = 0; k < n_kpts_; ++k) {
-                bind_kpoint(k);
-                initialize_panel(40, tolerance_, cached_ritz(k, spin), state,
-                                 channels == 1);
-                if (channels == 1
-                    && n_sub0_ + n_bands_
-                           < panel_capacity(ng_, n_sub0_, n_bands_)) {
-                    const auto* previous = cached_ritz(k, spin);
-                    apply_h(previous, d_hritz_, n_bands_);
-                    predict_panel<<<n_blocks(ng_ * (n_sub0_ + n_bands_)),
-                                    kBlock, 0, stream_>>>(
-                        state, tolerance_, budget, ng_, n_bands_,
-                        n_sub0_ + n_bands_, previous, d_hritz_, d_sub_, d_hsub_,
-                        d_seed_backup_,
-                        reinterpret_cast<DavidsonState*>(d_state_));
-                }
-                cudaGraphConditionalHandle inner;
-                ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
-                    &inner, body, 0, cudaGraphCondAssignDefault));
-                begin_sweep<<<1, 1, 0, stream_>>>(inner);
-                cudaStreamCaptureStatus status;
-                const cudaGraphNode_t* tails = nullptr;
-                size_t count = 0;
-                ATV_CUDA_CHECK(
-                    cudaStreamGetCaptureInfo(stream_, &status, nullptr, nullptr,
-                                             &tails, nullptr, &count));
-                std::vector<cudaGraphNode_t> dependencies(tails, tails + count);
-                end();
-                cudaGraphNodeParams sweep{};
-                sweep.type = cudaGraphNodeTypeConditional;
-                sweep.conditional.type = cudaGraphCondTypeWhile;
-                sweep.conditional.size = 1;
-                sweep.conditional.handle = inner;
-                cudaGraphNode_t node;
-                ATV_CUDA_CHECK(cudaGraphAddNode(
-                    &node, body, dependencies.data(), nullptr, count, &sweep));
-                begin(sweep.conditional.phGraph_out[0]);
-                enqueue_sweep();
-                auto* panel = reinterpret_cast<DavidsonState*>(d_state_);
-                repeat_sweep<<<1, 1, 0, stream_>>>(panel, inner);
-                end();
-                begin(body, &node);
-                check_projection<<<1, 1, 0, stream_>>>(panel, state);
-                ATV_CUDA_CHECK(
-                    cudaMemcpyAsync(d_levels_ + (spin * n_kpts_ + k) * n_bands_,
-                                    d_spectrum_, n_bands_ * sizeof(double),
-                                    cudaMemcpyDeviceToDevice, stream_));
-                stash_ritz(spin);
-            }
-        }
-        fill_fermi(d_levels_, occupations, state, n_bands_, channels, electrons,
-                   width, stream_, mp1, n_kpts_, d_weights);
-        for (int spin = 0; spin < channels; ++spin) {
-            density.zero_accumulator();
-            for (int k = 0; k < n_kpts_; ++k) {
-                bind_kpoint(k);
-                accumulate_device_density(
-                    cached_ritz(k, spin),
-                    occupations + (k * channels + spin) * n_bands_, volume);
-            }
-            if (channels == 2)
-                density.collect_spin_out(spin);
-            else
-                density.collect();
-        }
-        // Contract the potentials against their input density, before Pulay
-        // replaces it. Spin mixing writes the joint residual to terms[4].
-        const double* terms = channels == 2
-                                  ? density.reduce_spin_device(volume)
-                                  : density.reduce_device(volume, true);
-        if (channels == 2)
-            density.mix_spin(0, &state->iterations);
-        else
-            density.mix(0, &state->iterations);
-        finish_iteration<<<1, 1, 0, stream_>>>(state, terms, ewald, tolerance,
-                                               budget, tolerance_,
-                                               channels == 1, outer);
-        end();
-    } catch (...) {
-        if (capturing) {
-            cudaGraph_t captured{};
-            cudaStreamEndCapture(stream_, &captured);
-        }
-        throw;
+    begin_capture(body);
+    if (channels == 2)
+        density.sync_total_rho();
+    density.hartree();
+    if (channels == 2)
+        density.exchange_correlation_spin();
+    else {
+        density.exchange_correlation(predictor, state, tolerance_, budget);
+        density.assemble_veff();
     }
-    // Destroying an executing conditional graph can wait for every loop
-    // iteration. Retain the executable until release() drains the stream.
-    ATV_CUDA_CHECK(cudaGraphInstantiate(&scf_graph_, run.graph, 0));
-    ATV_CUDA_CHECK(cudaGraphLaunch(scf_graph_, stream_));
+    for (int spin = 0; spin < channels; ++spin) {
+        if (channels == 2)
+            density.assemble_veff_spin(spin);
+        for (int k = 0; k < n_kpts_; ++k) {
+            bind_kpoint(k);
+            initialize_panel(40, tolerance_, cached_ritz(k, spin), state,
+                             channels == 1);
+            if (channels == 1
+                && n_sub0_ + n_bands_
+                       < panel_capacity(ng_, n_sub0_, n_bands_)) {
+                const auto* previous = cached_ritz(k, spin);
+                apply_h(previous, d_hritz_, n_bands_);
+                predict_panel<<<n_blocks(ng_ * (n_sub0_ + n_bands_)), kBlock, 0,
+                                stream_>>>(
+                    state, tolerance_, budget, ng_, n_bands_,
+                    n_sub0_ + n_bands_, previous, d_hritz_, d_sub_, d_hsub_,
+                    d_seed_backup_, reinterpret_cast<DavidsonState*>(d_state_));
+            }
+            append_sweep(body);
+            auto* panel = reinterpret_cast<DavidsonState*>(d_state_);
+            check_projection<<<1, 1, 0, stream_>>>(panel, state);
+            ATV_CUDA_CHECK(cudaMemcpyAsync(
+                d_levels_ + (spin * n_kpts_ + k) * n_bands_, d_spectrum_,
+                n_bands_ * sizeof(double), cudaMemcpyDeviceToDevice, stream_));
+            stash_ritz(spin);
+        }
+    }
+    fill_fermi(d_levels_, occupations, state, n_bands_, channels, electrons,
+               width, stream_, mp1, n_kpts_, d_weights);
+    for (int spin = 0; spin < channels; ++spin) {
+        density.zero_accumulator();
+        for (int k = 0; k < n_kpts_; ++k) {
+            bind_kpoint(k);
+            accumulate_device_density(
+                cached_ritz(k, spin),
+                occupations + (k * channels + spin) * n_bands_, volume);
+        }
+        if (channels == 2)
+            density.collect_spin_out(spin);
+        else
+            density.collect();
+    }
+    // Contract the potentials against their input density, before Pulay
+    // replaces it. Spin mixing writes the joint residual to terms[4].
+    const double* terms = channels == 2 ? density.reduce_spin_device(volume)
+                                        : density.reduce_device(volume, true);
+    if (channels == 2)
+        density.mix_spin(0, &state->iterations);
+    else
+        density.mix(0, &state->iterations);
+    finish_iteration<<<1, 1, 0, stream_>>>(state, terms, ewald, tolerance,
+                                           budget, tolerance_, channels == 1,
+                                           outer);
+    end_capture();
+    // Capturing the tail before launch also avoids host submission stalls
+    // when many k points would otherwise exhaust the stream's launch queue.
+    if (destination)
+        begin_capture(run_, loop);
+    else
+        launch_fermi();
 #else
     throw std::runtime_error("PW smearing graph requires CUDA 12.4");
 #endif
+}
+
+void DeviceBandSolver::begin_capture(cudaGraph_t graph,
+                                     cudaGraphNode_t dependency) {
+#if CUDART_VERSION >= 12040
+    ATV_CUDA_CHECK(cudaStreamBeginCaptureToGraph(
+        stream_, graph, dependency ? &dependency : nullptr, nullptr,
+        dependency ? 1 : 0, cudaStreamCaptureModeThreadLocal));
+    capturing_ = true;
+#else
+    throw std::runtime_error("PW smearing graph requires CUDA 12.4");
+#endif
+}
+
+void DeviceBandSolver::end_capture() {
+    cudaGraph_t captured{};
+    capturing_ = false;
+    ATV_CUDA_CHECK(cudaStreamEndCapture(stream_, &captured));
+}
+
+void DeviceBandSolver::append_sweep(cudaGraph_t graph) {
+#if CUDART_VERSION >= 12040
+    cudaGraphConditionalHandle inner;
+    ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
+        &inner, graph, 0, cudaGraphCondAssignDefault));
+    begin_sweep<<<1, 1, 0, stream_>>>(inner);
+    cudaStreamCaptureStatus status;
+    const cudaGraphNode_t* tails = nullptr;
+    size_t count = 0;
+    ATV_CUDA_CHECK(cudaStreamGetCaptureInfo(stream_, &status, nullptr, nullptr,
+                                            &tails, nullptr, &count));
+    std::vector<cudaGraphNode_t> dependencies(tails, tails + count);
+    end_capture();
+    cudaGraphNodeParams sweep{};
+    sweep.type = cudaGraphNodeTypeConditional;
+    sweep.conditional.type = cudaGraphCondTypeWhile;
+    sweep.conditional.size = 1;
+    sweep.conditional.handle = inner;
+    cudaGraphNode_t node;
+    ATV_CUDA_CHECK(cudaGraphAddNode(&node, graph, dependencies.data(), nullptr,
+                                    count, &sweep));
+    begin_capture(sweep.conditional.phGraph_out[0]);
+    enqueue_sweep();
+    auto* panel = reinterpret_cast<DavidsonState*>(d_state_);
+    repeat_sweep<<<1, 1, 0, stream_>>>(panel, inner);
+    end_capture();
+    begin_capture(graph, node);
+#else
+    throw std::runtime_error("PW smearing graph requires CUDA 12.4");
+#endif
+}
+
+void DeviceBandSolver::launch_fermi() {
+    if (capturing_)
+        end_capture();
+    // Retain both graphs through retrieval. Destroying an executing
+    // conditional graph can block until the last iteration.
+    ATV_CUDA_CHECK(cudaGraphInstantiate(&scf_graph_, run_, 0));
+    ATV_CUDA_CHECK(cudaGraphLaunch(scf_graph_, stream_));
 }
 
 FermiState DeviceBandSolver::retrieve_fermi() {
@@ -1745,6 +1785,8 @@ void DeviceBandSolver::enqueue_sweep() {
     commit_ritz<<<n_blocks(ng * nb), kBlock, 0, stream_>>>(
         state, ng, nb, d_trial_, d_eig_, d_ritz_, d_spectrum_);
     ATV_CUDA_CHECK(cudaGetLastError());
+    count_expansion<<<nb, kBlock, 0, stream_>>>(state, ng, nb, capacity,
+                                                d_ritz_, d_hritz_, d_eig_);
     restart_panel<<<n_blocks(capacity * ng), kBlock, 0, stream_>>>(
         state, ng, nb, capacity, d_ritz_, d_hritz_, d_sub_, d_hsub_);
     prepare_expansion<<<1, 1, 0, stream_>>>(state, ng, nb, capacity);

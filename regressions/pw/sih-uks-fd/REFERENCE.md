@@ -180,5 +180,19 @@ potential were retrieved from that reduction, through pinned storage.
 The earlier residency failure involved host reads of the spectrum and
 residuals. On CUDA 12.4 or later the plain Γ FD graph can now pass the SCF
 destination directly to the frozen functional and use `enqueue_final_bands`.
-A new trace through the final derivative consumer is required to establish
-residency. The synchronous test helper alone cannot establish a production wait.
+
+## Seven-case CUDA replay
+
+The public client passes all seven QE 7.6 comparisons and every FP64
+CPU component check. Maximum absolute errors against QE are 1.77e-7 Ha,
+4.29e-6 Ha/Bohr and 3.23e-5 eV/Å³. The full client passes native memcheck.
+The frozen operator units independently differentiate all nine affine
+strain directions. The device density tests retain isolated tiny tails.
+
+Nsight Systems with CUDA graph node tracing shows twelve evaluations,
+including the SiH lifecycle calls. Each launch contains both final band
+certificates before the shared fill and the derivative qualification
+before retrieval. Its single device-to-host transfer goes to pinned
+storage. The stream wait belongs to this final retrieval. Retaining
+the graph executable through retrieval prevents destruction from
+blocking the host while the SCF is running.

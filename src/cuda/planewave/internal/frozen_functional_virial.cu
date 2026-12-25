@@ -1119,6 +1119,8 @@ struct FrozenFunctionalWorkspace::Impl {
                 resident ? &device_packet->scf : nullptr);
             ATV_CUDA_CHECK(cudaGetLastError());
         }
+        if (resident)
+            solver.launch_fermi();
         ATV_CUDA_CHECK(
             cudaMemcpyAsync(host_packet, device_packet,
                             force_out ? packet_bytes : sizeof(DerivativePacket),

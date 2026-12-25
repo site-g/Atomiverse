@@ -114,3 +114,8 @@ The archived CUDA measurements used the one-SCF strain-FD path (step
 2e-3). The analytic MP1 replay evaluates the signed VWN5 point law on
 the orbital spin densities and contracts the raw densities with their
 potentials. Nonfinite fields still invalidate the entire candidate.
+
+The analytic CUDA replay passes all three QE 7.6 comparisons, including
+−TS (maximum absolute error 1.04e-6 Ha). The largest relative discrepancy
+against CPU across energies, forces and stresses is below 1.2e-10.
+The compressed −xx case passes native memcheck.

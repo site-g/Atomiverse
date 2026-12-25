@@ -701,17 +701,14 @@ Complete-method solves stay outside unit tests: archived cases go to
   and archive-tool failures remain recorded; physical gates are unchanged.
   Finite unsupported spin-XC fields retain numerical epilogues and explicit
   host transfers. FD, multiple k points and empty endpoints remain separate.
-- [ ] `pw-analytic-stress-cuda-gamma-uks-fd`: cache both fresh spin spectra
-  and coefficient blocks, fill once at a shared chemical potential, and build
-  both orbital densities from their corresponding cached coefficients through
-  one density implementation. Preserve accepted result metadata and the
-  per-call publication/fallback contract. Require shared-mu and tiny-tail
-  component controls, matched-QE H3 plus a nonzero-projector spin case,
-  full force/stress and all-nine frozen strains, request/lifecycle checks
-  and native memcheck. Fixed-UKS or hydrogen-only coverage is insufficient.
-  The [CPU reference](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/sih-uks-fd/REFERENCE.md)
-  covers SiH and six H₃ functionals including PW86PBE. The stricter FP64
-  device comparison and full residency trace remain open.
+- [x] `pw-analytic-stress-cuda-gamma-uks-fd` — The
+  [SiH and six H₃ cases](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/sih-uks-fd/REFERENCE.md)
+  pass QE 7.6 and the componentwise FP64 CPU comparison. One chemical
+  potential fills both fresh spin spectra. Their cached coefficients and
+  occupations feed the orbital densities and analytic derivatives.
+  Coverage includes tiny tails, all-nine frozen operator strain checks,
+  nonzero Si projectors, geometry changes, repeated parent publication,
+  rejected width and native memcheck.
 - [x] `pw-cuda-nl-force-stream`: both legacy nonlocal-force kernel launches
   now explicitly use the solver's borrowed stream. Captured before/after
   execution moves the twelve custom launches from the default stream to the
@@ -768,8 +765,12 @@ Complete-method solves stay outside unit tests: archived cases go to
 - [ ] `aimd-reuse`: density/orbital prediction and cache reuse across geometry
   edits; preserve trial rejection and accepted history. Check long-trajectory
   energy drift, cell changes and thread/MPI repeatability.
-- [ ] `pw-device-synchronization`: reduce PW band-side scalar synchronization
-  after profiling; GPW scientific-state transfers remain P1 above.
+- [x] `pw-device-synchronization` — On the plain CUDA 12.4+ plan, Γ UKS
+  FD and [qualified MP1](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/mp1-stress/REFERENCE.md)
+  run SCF, final Davidson panels, filling, derivatives and qualification
+  in one graph. The only readback is the pinned result after the last
+  consumer. All 20 MP1 Γ and eight-point cases pass QE and FP64 CPU
+  comparisons. Custom plans, other smearings and GPW remain separate.
 - [ ] `large-engine-extensions`: PAW/USPP/GAPW, noncollinear/SOC and multi-GPU,
   each as a separately designed and independently validated capability.
 
@@ -784,7 +785,7 @@ serial/MPI2, rotation and ARM checks. All 102 primary per-rank records pass.
 Fixed band indices per k do not imply a global insulating gap.
 CUDA retains its Gamma RKS fixed/FD tensor and positive-spin pure XC component;
 joint-spin Pulay now passes its own density and public filling/mode checks.
-The public CUDA UKS tensor owner remains open.
+The public CUDA UKS tensor also covers the Γ FD and populated MP1 cases above.
 Current acceptance records 281 CPU units, 82 groups/123 rank records/15 identities,
 183 GH200 command leaves (121 GPU and62 CPU-only ARM),31 component GTests,
 90 RKS method modes,31 x86 guards, five separate ARM primitives and six

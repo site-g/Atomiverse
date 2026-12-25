@@ -183,6 +183,8 @@ class DeviceBandSolver {
                        double tolerance, int budget, FermiState* destination,
                        bool mp1, std::span<const double> weights,
                        DeviceDensity* predictor);
+    /// @brief Seal the resident graph after recording all derivative consumers.
+    void launch_fermi();
     FermiState retrieve_fermi();
 
     /// @brief rho_accum += weight·occ·|ψ_b(r)|²/Ω over the first `n_occ`
@@ -335,6 +337,9 @@ class DeviceBandSolver {
     void enqueue_norms(FinalBandDestination out);
     FinalBandStatus retrieve_norms(FinalBandDestination out, double tolerance);
     void capture_sweep();
+    void begin_capture(cudaGraph_t graph, cudaGraphNode_t dependency = nullptr);
+    void end_capture();
+    void append_sweep(cudaGraph_t graph);
     void enqueue_sweep();
     std::vector<cudaGraphExec_t> sweeps_;
     double tolerance_;
@@ -447,6 +452,8 @@ class DeviceBandSolver {
     double* d_inv_ = nullptr; ///< [2]: guarded 1/‖precond‖, 1/‖δ‖.
     unsigned char* d_state_ = nullptr;
     double* d_spectrum_ = nullptr;
+    cudaGraph_t run_ = nullptr;
+    bool capturing_ = false;
     cudaGraphExec_t scf_graph_ = nullptr;
     cufftDoubleComplex* d_seed_backup_ = nullptr;
     double* d_levels_ = nullptr;

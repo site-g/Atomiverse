@@ -93,6 +93,30 @@ projector contractions use these same signed weights once. Stationarity
 at fixed electron count cancels the occupation and entropy derivatives.
 The SCF free energy survives the auxiliary solve.
 
+## CUDA analytic replay
+
+All 20 combined requests pass the independent QE 7.6 gates and the
+componentwise 1e-9 relative CPU gates. Maximum absolute errors against
+QE are 1.54e-6 Ha, 1.11e-5 Ha/Bohr and 3.64e-5 eV/Å³. The rotated and
+stress-only requests for H₃ PBE Γ and Si₂ PBEsol on the eight-point
+mesh also pass. The native density tolerance remains 1e-9.
+
+Restricted predictor sweeps reuse the preceding Ritz block. A poor
+initial residual restores the independent seeds. PBE uses the CPU
+coarse-grid potential and its anchored full-grid correction before
+full-grid refinement. The accepting sweep always includes independent
+seeds. When space gets tight, a block reduction counts the residuals
+above tolerance in O(Nbands NG) work. As on CPU, restart only if those
+directions exceed the remaining space. Reserving a full band block
+instead can change the accepted density enough to fail force parity.
+
+Graph capture includes the final sweep and derivative consumers so
+submitting many k panels cannot fill the host launch queue during SCF.
+CUDA graph node traces for H₃ PBE Γ and full-mesh Si₂ PBEsol show two
+and eight final certificates respectively. In each trace the global
+fill follows the last certificate. Qualification and frame publication
+precede the only pinned result transfer.
+
 ## CPU replay with analytic dispatch checked
 
 All 20 combined evaluations and eight controls passed against fresh QE 7.6
