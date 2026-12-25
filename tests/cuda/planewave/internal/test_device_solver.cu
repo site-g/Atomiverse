@@ -113,16 +113,19 @@ TEST(DeviceBandSolver, FillFermiPreservesSignedWeightedMp1Panels) {
     EXPECT_NEAR(result.charge, 2., 1e-10);
     EXPECT_GT(values[0], k[0]);
     EXPECT_LT(values[7], 0.);
-    double entropy = 0;
+    double entropy = 0, band = 0, up = 0, down = 0;
     for (int i = 0; i < 8; ++i) {
         const int j = (i / 2 % 2) * 4 + (i / 4) * 2 + i % 2;
-        EXPECT_NEAR(values[j],
-                    weights[i]
-                        * electronic::smear_f_spinor(levels[i], mu, 1., mp),
-                    1e-11);
+        const double occupation =
+            weights[i] * electronic::smear_f_spinor(levels[i], mu, 1., mp);
+        EXPECT_NEAR(values[j], occupation, 1e-11);
+        band += occupation * levels[i];
+        (i < 4 ? up : down) += occupation;
         entropy += weights[i]
                    * electronic::smear_entropy_spinor(levels[i], mu, 1., mp);
     }
+    EXPECT_NEAR(result.band, band, 1e-11);
+    EXPECT_NEAR(result.magnetization, up - down, 1e-11);
     EXPECT_NEAR(result.entropy_energy, -entropy, 1e-11);
 }
 

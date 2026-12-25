@@ -768,8 +768,9 @@ Complete-method solves stay outside unit tests: archived cases go to
 - [x] `pw-device-synchronization` — On the plain CUDA 12.4+ plan, Γ UKS
   FD and [qualified MP1](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/mp1-stress/REFERENCE.md)
   run SCF, final Davidson panels, filling, derivatives and qualification
-  in one graph. The only readback is the pinned result after the last
-  consumer. All 20 MP1 Γ and eight-point cases pass QE and FP64 CPU
+  in one graph. Standalone calls retrieve one pinned result after the last
+  consumer. Nested PW still downloads geometry and waits for results before
+  returning to its parent. All 20 MP1 Γ and eight-point cases pass QE and FP64 CPU
   comparisons. Custom plans, other smearings and GPW remain separate.
 - [ ] `large-engine-extensions`: PAW/USPP/GAPW, noncollinear/SOC and multi-GPU,
   each as a separately designed and independently validated capability.
