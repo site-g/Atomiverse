@@ -590,6 +590,9 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         this->poll_criteria_(final.iterations - 1, device, ctx);
         result_.converged = this->converged();
     };
+    // A forces-only request may use the last density as on CPU, but its
+    // speculative tensor must never satisfy a subsequent stress request.
+    const bool require_convergence = stress_out && !stress_kept;
     std::unique_ptr<internal::DeviceDensity> predictor;
     if (resident) {
         if (!spin_polarized && xc == cpu::xc::XCType::PBE && limit > 1
@@ -599,12 +602,12 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                 n_elec, den.stream(), true);
         this->status_.reset();
         this->metrics_ = ConvergenceMetrics{};
-        solver.enqueue_fermi(den, spin_polarized ? 2 : 1, n_elec, degauss_ha,
-                             vol_bohr, prob.ions.ew_total, tol, limit,
-                             frozen ? frozen->scf_destination() : nullptr,
-                             smearing
-                                 == electronic::Smearing::methfessel_paxton,
-                             prob.mesh.kg.weights, predictor.get());
+        solver.enqueue_fermi(
+            den, spin_polarized ? 2 : 1, n_elec, degauss_ha, vol_bohr,
+            prob.ions.ew_total, tol, limit,
+            frozen ? frozen->scf_destination() : nullptr,
+            smearing == electronic::Smearing::methfessel_paxton,
+            prob.mesh.kg.weights, predictor.get(), require_convergence);
         if (!frozen)
             publish_scf(solver.retrieve_fermi());
     } else if (spin_polarized && use_smear) {
@@ -888,6 +891,8 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         drive_stages_(ctx, device, budget);
     }
 
+    if (!resident && require_convergence && !result_.converged)
+        throw std::runtime_error("PW stress: unconverged reference SCF");
     if (!use_smear && result_.iterations > 0)
         result_.n_elec_occ = n_elec;
 
@@ -1002,7 +1007,7 @@ PWResult& PW::evaluate_(const cpu::Frame& geometry,
                   this->backend_->frame(), max_iter, forces_out, stress_out,
                   nullptr, keep_stress ? &stress_kept : nullptr);
         release_backend_();
-        if (stress_kept)
+        if (stress_kept && result_.converged)
             cached_stress_ = CachedStress{
                 cpu::pw::internal::solve_key(geometry, *this), speculative};
     } catch (...) {

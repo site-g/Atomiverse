@@ -117,6 +117,21 @@ void compare(const std::string& name, cpu::xc::XCType functional) {
             verify();
         }
         reused.degauss = .02;
+        const auto energy_before = frame.meta.get(kEnergy);
+        const auto stress_before = frame.meta.get(kStress);
+        reused.max_iter = 1;
+        bool rejected = false;
+        try {
+            reused.stress(frame);
+        } catch (const std::runtime_error& error) {
+            rejected =
+                std::string(error.what()).find("unconverged reference SCF")
+                != std::string::npos;
+        }
+        if (!rejected || frame.meta.get(kEnergy) != energy_before
+            || frame.meta.get(kStress) != stress_before)
+            throw std::runtime_error("unconverged stress publication");
+        reused.max_iter = 250;
         ATV::cuda::Evaluate parent;
         parent.set_units("metal");
         parent.on(evaluate::Phase::evaluate).add_ref(reused);

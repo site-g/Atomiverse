@@ -444,6 +444,15 @@ __global__ void begin_sweep(cudaGraphConditionalHandle handle) {
     cudaGraphSetConditional(handle, 1);
 }
 
+// A capped forces-only calculation can use the last density, as on CPU.
+// Never publish a stress or start the auxiliary solves on a failed SCF.
+__global__ void admit_derivatives(FermiState* state, bool require_convergence,
+                                  cudaGraphConditionalHandle handle) {
+    if (!state->failure && require_convergence && !state->converged)
+        state->failure = FermiState::unconverged_stress;
+    cudaGraphSetConditional(handle, !state->failure);
+}
+
 __global__ void check_projection(const DavidsonState* panel,
                                  FermiState* state) {
     if (panel->failure)
@@ -1412,7 +1421,7 @@ void DeviceBandSolver::enqueue_solve(int max_iter, double tolerance,
                                      const cufftDoubleComplex* guesses) {
     initialize_panel(max_iter, tolerance, guesses);
     if (capturing_)
-        append_sweep(run_);
+        append_sweep(derivatives_);
     else if (sweeps_[bound_k_])
         ATV_CUDA_CHECK(cudaGraphLaunch(sweeps_[bound_k_], stream_));
     else
@@ -1513,7 +1522,8 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
                                      double ewald, double tolerance, int budget,
                                      FermiState* destination, bool mp1,
                                      std::span<const double> weights,
-                                     DeviceDensity* predictor) {
+                                     DeviceDensity* predictor,
+                                     bool require_convergence) {
 #if CUDART_VERSION >= 12040
     if (budget < 1 || weights.size() != std::size_t(n_kpts_)
         || density.stream() != stream_ || d_levels_
@@ -1615,12 +1625,35 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
                                            budget, tolerance_, channels == 1,
                                            outer);
     end_capture();
-    // Capturing the tail before launch also avoids host submission stalls
-    // when many k points would otherwise exhaust the stream's launch queue.
-    if (destination)
-        begin_capture(run_, loop);
-    else
+    if (!destination) {
         launch_fermi();
+        return;
+    }
+    // A large mesh can saturate the host launch queue even within a
+    // straight-line graph. Keep the complete derivative tail in one
+    // conditional body, dispatched by the device after the SCF loop.
+    cudaGraphConditionalHandle accepted;
+    ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
+        &accepted, run_, 0, cudaGraphCondAssignDefault));
+    begin_capture(run_, loop);
+    admit_derivatives<<<1, 1, 0, stream_>>>(state, require_convergence,
+                                            accepted);
+    cudaStreamCaptureStatus status;
+    const cudaGraphNode_t* tails = nullptr;
+    size_t count = 0;
+    ATV_CUDA_CHECK(cudaStreamGetCaptureInfo(stream_, &status, nullptr, nullptr,
+                                            &tails, nullptr, &count));
+    cudaGraphNodeParams branch{};
+    branch.type = cudaGraphNodeTypeConditional;
+    branch.conditional.type = cudaGraphCondTypeIf;
+    branch.conditional.size = 1;
+    branch.conditional.handle = accepted;
+    cudaGraphNode_t node;
+    ATV_CUDA_CHECK(
+        cudaGraphAddNode(&node, run_, tails, nullptr, count, &branch));
+    end_capture();
+    derivatives_ = branch.conditional.phGraph_out[0];
+    begin_capture(derivatives_);
 #else
     throw std::runtime_error("PW smearing graph requires CUDA 12.4");
 #endif

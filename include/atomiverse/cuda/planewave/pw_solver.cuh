@@ -189,7 +189,7 @@ class PW : public cuda::Driver<ATV::pw::Phase>, public cuda::DriverNode {
     PWResult& forces(cpu::Frame& frame);
 
     /// @brief One reference SCF plus six-component cell stress.
-    ///        Gamma RKS/UKS FD and nonempty fixed LSDA/PBE-family use
+    ///        Gamma RKS/UKS FD, qualified MP1 and nonempty fixed LSDA/PBE-family use
     ///        certified unstrained final bands and closed-form assembly.
     ///        UKS checks the orbital XC domain; finite floor/cap domains use
     ///        the existing numerical epilogue after the two spin band solves.
@@ -201,6 +201,7 @@ class PW : public cuda::Driver<ATV::pw::Phase>, public cuda::DriverNode {
     /// @return Intensive stress [eV/Å³], Voigt xx,yy,zz,xy,xz,yz.
     ///         `last_result()` describes the reference SCF of this stress call.
     /// @throws std::invalid_argument for unsupported members, as in `run`.
+    /// @throws std::runtime_error for an unconverged reference SCF.
     std::array<double, 6> stress(cpu::Frame& frame);
 
     /// @brief Most recent SCF result.

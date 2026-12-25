@@ -74,7 +74,8 @@ including PW86PBE. The FP64 twin limit is 1e-9 times the absolute CPU
 component for each energy, force and stress, with exact equality at zero.
 Earlier six-case comparisons used the looser QE limits for both comparisons.
 The SiH CUDA case also checks a moved method, a displaced geometry, a
-rejected width and repeated parent `Evaluate` publication.
+rejected width and repeated parent `Evaluate` publication. A one-iteration
+stress request must fail and leave energy and stress metadata unchanged.
 The independent QE limits are 1e-5 Ha for free energy, 1e-4 Ha/Bohr per force component, and
 2e-3 eV/Å³ per compression-positive xx, yy, zz, xy, xz, yz component.
 Divide QE energies and forces by two; multiply its Ry/Bohr³ tensor by
@@ -189,7 +190,7 @@ CPU component check. Maximum absolute errors against QE are 1.77e-7 Ha,
 The frozen operator units independently differentiate all nine affine
 strain directions. The device density tests retain isolated tiny tails.
 
-Nsight Systems with CUDA graph node tracing shows twelve evaluations,
+Nsight Systems with CUDA graph node tracing covers the converged evaluations,
 including the SiH lifecycle calls. Each launch contains both final band
 certificates before the shared fill and the derivative qualification
 before retrieval. Its single device-to-host transfer goes to pinned

@@ -608,6 +608,11 @@ struct FrozenFunctionalWorkspace::Impl {
         blas_check(cublasCreate(&blas));
         blas_check(cublasSetStream(blas, stream));
         blas_check(cublasSetPointerMode(blas, CUBLAS_POINTER_MODE_HOST));
+        // Projector GEMMs must not capture cuBLAS allocator nodes inside
+        // the derivative IF body. Use the same setup budget as Davidson.
+        constexpr std::size_t work_bytes = 4 * 1024 * 1024;
+        blas_check(cublasSetWorkspace(blas, allocate<unsigned char>(work_bytes),
+                                      work_bytes));
         Gview = {upload(G[0]), upload(G[1]), upload(G[2]), ng0};
         const dev::FrozenReciprocalView qview{upload(q[0]), upload(q[1]),
                                               upload(q[2]),
@@ -1128,6 +1133,8 @@ struct FrozenFunctionalWorkspace::Impl {
         ATV_CUDA_CHECK(cudaStreamSynchronize(stream));
         const auto& host_certificate = host_packet->certificate;
         const auto& host_domain = host_packet->domain;
+        require(host_packet->scf.failure != FermiState::unconverged_stress,
+                "PW stress: unconverged reference SCF");
         require(!host_packet->scf.failure, "PW SCF failed");
         require(host_certificate.finite && host_certificate.reference_unchanged
                     && std::isfinite(host_certificate.density_mismatch_squared),

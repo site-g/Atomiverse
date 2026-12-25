@@ -49,6 +49,7 @@ namespace internal {
 class DeviceDensity;
 
 struct FermiState {
+    static constexpr int unconverged_stress = -4;
     double mu, charge, magnetization, band, entropy_energy;
     double energy, previous, residual, band_threshold;
     int iterations, failure;
@@ -182,7 +183,7 @@ class DeviceBandSolver {
                        double width, double volume, double ewald,
                        double tolerance, int budget, FermiState* destination,
                        bool mp1, std::span<const double> weights,
-                       DeviceDensity* predictor);
+                       DeviceDensity* predictor, bool require_convergence);
     /// @brief Seal the resident graph after recording all derivative consumers.
     void launch_fermi();
     FermiState retrieve_fermi();
@@ -453,6 +454,7 @@ class DeviceBandSolver {
     unsigned char* d_state_ = nullptr;
     double* d_spectrum_ = nullptr;
     cudaGraph_t run_ = nullptr;
+    cudaGraph_t derivatives_ = nullptr; // Borrowed IF body, owned by run_.
     bool capturing_ = false;
     cudaGraphExec_t scf_graph_ = nullptr;
     cufftDoubleComplex* d_seed_backup_ = nullptr;
