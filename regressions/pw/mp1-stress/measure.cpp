@@ -1,7 +1,12 @@
 #include "atomiverse/core/units.h"
+#ifdef COMPARE_CUDA
+#include "atomiverse/cuda/evaluate/evaluate.cuh"
+#include "atomiverse/cuda/planewave/pw_solver.cuh"
+#else
 #include "atomiverse/cpu/evaluate/evaluate.h"
 #include "atomiverse/cpu/planewave/internal/pw_setup.h"
 #include "atomiverse/cpu/planewave/pw_solver.h"
+#endif
 #include "atomiverse/cpu/planewave/qe_units.h"
 #include <cmath>
 #include <iomanip>
@@ -16,6 +21,13 @@
 using namespace ATV;
 
 namespace {
+#ifdef COMPARE_CUDA
+using Method = ATV::cuda::pw::PW;
+using Evaluation = ATV::cuda::Evaluate;
+#else
+using Method = cpu::pw::PW;
+using Evaluation = cpu::Evaluate;
+
 class StressReader : public cpu::Component {
   public:
     std::string name() const override { return "mp1_stress"; }
@@ -74,6 +86,8 @@ void check_shells(const cpu::Frame& frame, const cpu::pw::PW& method,
             }
 }
 
+#endif
+
 void measure(const std::string& id, const std::string& mode, int rank) {
     using Model = cpu::xc::XCType;
     const std::map<std::string, Model> models = {{"lsda", Model::LSDA},
@@ -116,7 +130,7 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     auto potential = std::make_shared<cpu::pw::GthPseudopotential>(
         spin ? molrs::Element::H : molrs::Element::Si,
         spin ? "GTH-PBE-q1" : "GTH-PBE-q4");
-    cpu::pw::PW method{{potential}, spin ? 6. : 12., mesh, model};
+    Method method{{potential}, spin ? 6. : 12., mesh, model};
     method.spin_polarized = spin;
     method.multiplicity = spin ? 2 : 1;
     method.smearing = electronic::Smearing::methfessel_paxton;
@@ -125,24 +139,29 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     method.max_iter = spin ? 250 : 200;
     method.tol = 1e-9;
     method.mix_beta = spin ? .35 : .2;
+    std::array<double, 6> stress{};
+#ifndef COMPARE_CUDA
     const double strain = spin ? 1e-7 : 1e-5;
     if (mode == "shells" || mode == "fd")
         check_shells(frame, method, strain);
     if (mode == "shells")
         return;
-    std::array<double, 6> stress{};
     if (mode == "fd") {
         stress = cpu::pw::pw_stress_fd(frame, method, strain);
-    } else {
+    } else
+#endif
+    {
         if (mode == "stress" || mode == "mpi") {
             if (mode == "mpi" && !method.forces(frame).converged)
                 throw std::runtime_error("force SCF failed");
             stress = method.stress(frame);
         } else {
-            cpu::Evaluate evaluation;
+            Evaluation evaluation;
             evaluation.set_units("metal");
             evaluation.on(evaluate::Phase::evaluate).add_ref(method);
+#ifndef COMPARE_CUDA
             evaluation.on(evaluate::Phase::finalize).add(StressReader{});
+#endif
             evaluation.build();
             evaluation.run(frame);
             for (int lane = 0; lane < 6; ++lane)
@@ -175,16 +194,26 @@ void measure(const std::string& id, const std::string& mode, int rank) {
 int main(int argc, char** argv) {
     if (argc != 3)
         return 2;
+    const std::string mode = argv[2];
+    if (mode != "combined" && mode != "rotate" && mode != "stress"
+#ifndef COMPARE_CUDA
+        && mode != "fd" && mode != "shells"
+#ifdef ATV_HAS_MPI
+        && mode != "mpi"
+#endif
+#endif
+    )
+        return 2;
     int rank = 0;
 #ifdef ATV_HAS_MPI
-    if (std::string(argv[2]) == "mpi") {
+    if (mode == "mpi") {
         MPI_Init(&argc, &argv);
         MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     }
 #endif
-    measure(argv[1], argv[2], rank);
+    measure(argv[1], mode, rank);
 #ifdef ATV_HAS_MPI
-    if (std::string(argv[2]) == "mpi")
+    if (mode == "mpi")
         MPI_Finalize();
 #endif
 }

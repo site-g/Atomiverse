@@ -69,10 +69,13 @@ python3 "$gate" "$JOB/native-cuda.log" "$JOB" "$JOB/native-cpu.log"
 ```
 
 The optional third argument adds signed CUDA-minus-CPU errors to the
-native-minus-QE checks. Both logs must cover SiH and the five H₃ functionals.
+native-minus-QE checks. Both logs must cover SiH and six H₃ functionals,
+including PW86PBE. The FP64 twin limit is 1e-9 times the absolute CPU
+component for each energy, force and stress, with exact equality at zero.
+Earlier six-case comparisons used the looser QE limits for both comparisons.
 The SiH CUDA case also checks a moved method, a displaced geometry, a
 rejected width and repeated parent `Evaluate` publication.
-Limits: 1e-5 Ha for free energy, 1e-4 Ha/Bohr per force component, and
+The independent QE limits are 1e-5 Ha for free energy, 1e-4 Ha/Bohr per force component, and
 2e-3 eV/Å³ per compression-positive xx, yy, zz, xy, xz, yz component.
 Divide QE energies and forces by two; multiply its Ry/Bohr³ tensor by
 13.605693122994 × 1.8897261245650618³ with no engineering shear factor.
@@ -80,6 +83,21 @@ Divide QE energies and forces by two; multiply its Ry/Bohr³ tensor by
 `reference.json` keeps QE's separate nonlocal force rows. `PWResult` on
 `dev` exposes no projector-only force, so the comparator checks the total
 force rows, which include the Si projector term of about 0.13 Ha/Bohr.
+
+## Seven-case CPU replay
+
+The new [PW86PBE capture](h3-uks-pw86pbe.json) comes from QE 7.6 with the
+[H₃ input](../pbe-family/qe-inputs/h3-uks-pw86pbe/input.in) and adjacent H
+potential. The replay used the original 16×14×14 native density FFT and
+72³ QE grids. Maximum absolute differences across seven cases were
+1.77e-7 Ha, 4.29e-6 Ha/Bohr and 3.23e-5 eV/Å³. The standalone CPU client
+also displaced and restored H in SiH and reversed the derivative order.
+A link-time trap on `pw_stress_from_density` verified analytic dispatch.
+
+For the negative control compile the same client with
+`-DDISABLE_SI_PROJECTORS`. Only SiH failed the gate, with a maximum
+force error of 7.32e-3 Ha/Bohr. The live QE nonlocal rows matched the
+archived decomposition for both atoms.
 
 ## CPU replay on dev, 2026-12-21
 
@@ -159,7 +177,8 @@ per spin implements the full-complex `sum_band` density using those device
 occupations. Only the final fill status, population, entropy and chemical
 potential are retrieved from that reduction, through pinned storage.
 
-Full-run device residency still fails: `DeviceBandSolver::solve` reads back
-eigensolver results and residual decisions, `copy_final_bands` reads norms,
-and `PW::evaluate_` still fills the SCF spectra on the host. The earlier
-instrumentation counts do not describe this revision.
+The earlier residency failure involved host reads of the spectrum and
+residuals. On CUDA 12.4 or later the plain Γ FD graph can now pass the SCF
+destination directly to the frozen functional and use `enqueue_final_bands`.
+A new trace through the final derivative consumer is required to establish
+residency. The synchronous test helper alone cannot establish a production wait.

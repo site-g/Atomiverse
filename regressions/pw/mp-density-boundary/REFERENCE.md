@@ -4,7 +4,7 @@ Collinear LSDA (Slater + VWN5) with first-order Methfessel–Paxton smearing
 on CPU and CUDA PW against QE 7.6 `pw.x`: total energy, the smearing term
 −TS, every force component and all six stress components.
 
-Files: `qe/<case>.in` + `qe/<case>.out` (three decks and QE outputs),
+Files: `qe/<case>.in` (three decks),
 `pins.jsonl` (three pins), `case.h` + `cpu.cpp` / `cuda.cu` (the Atomiverse
 case, public API only: `forces()` then `stress()` on one method). The H
 pseudopotential is `regressions/pw/pbe-family/qe-inputs/h3-uks-rpbe/H_GTH_PBE_q1.gth`
@@ -46,16 +46,26 @@ both spectra with one chemical potential and signed MP weights
 | `qe/minus-xx.out` | `d3373fd9d7eb315e3dc2a8333244a5bbf2caab26c8c525b6f44af64f93b8fb25` |
 | `H_GTH_PBE_q1.gth` | `a08012117c66d3f725ac5e672e1a061a22c41c4d16aa4d41b6863e1c9e634916` |
 
-`pins.jsonl` is, from the source root,
+The repository preserves the printed lines and hashes in `pins.jsonl`.
+To regenerate the pins, set `OUT` to a fresh directory outside the source
+tree and run from the source root with QE 7.6 on PATH.
 
 ```sh
+mkdir -p "$OUT"
+for deck in regressions/pw/mp-density-boundary/qe/*.in; do
+  name=$(basename "$deck" .in)
+  mkdir "$OUT/$name"
+  cp "$deck" regressions/pw/pbe-family/qe-inputs/h3-uks-rpbe/H_GTH_PBE_q1.gth "$OUT/$name/"
+  (cd "$OUT/$name" && OMP_NUM_THREADS=1 pw.x -in "$name.in" > "$name.out" &&
+    cp "$name.in" "$name.out" ..) || exit 1
+done
 python3 -m tools.qe_oracle.pin_mp_density_boundary capture \
-  --decks regressions/pw/mp-density-boundary/qe \
+  --decks "$OUT" \
   --command "OMP_NUM_THREADS=1 pw.x -in <case>.in (one MPI rank; H_GTH_PBE_q1.gth next to the deck)" \
-  --output regressions/pw/mp-density-boundary/pins.jsonl
+  --output "$OUT/pins.jsonl"
 ```
 
-on the archived outputs: final `!` energy / 2 (Ha), `smearing contrib.
+The parser extracts the final `!` energy / 2 (Ha), `smearing contrib.
 (-TS)` / 2 (Ha), the ordered total-force block / 2 (Ha/Bohr) and the total
 stress × 13.605693122994 / 0.529177210903³ (eV/Å³, compression positive, xx
 yy zz xy xz yz). Each row keeps the quoted QE lines.

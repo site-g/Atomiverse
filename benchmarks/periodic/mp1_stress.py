@@ -33,18 +33,22 @@ def qe_reference(pin, nat):
     return pin["energy_ry"] / 2, stress, [[value / 2 for value in row] for row in forces]
 
 
-def compare(values, mode, energy, stress, forces):
-    if mode == "rotate":
+def compare(values, mode, energy, stress, forces, *, twin=False):
+    if mode == "rotate" and not twin:
         stress = [stress[index] for index in (1, 2, 0, 5, 3, 4)]
         forces = [row[1:] + row[:1] for row in forces]
-    errors = {"stress": [abs(got - ref) for got, ref in zip(values[3:9], stress, strict=True)]}
-    if mode != "fd":
-        errors["energy"] = [abs(values[0] - energy)]
-    if mode not in ("stress", "fd"):
-        expected = [component for row in forces for component in row]
-        errors["forces"] = [abs(got - ref) for got, ref in zip(values[9:], expected, strict=True)]
     limits = {"energy": 1e-5, "forces": 1e-4, "stress": 2e-3}
-    ok = all(error <= limits[key] for key, row in errors.items() for error in row)
+    fields = {"stress": (values[3:9], stress)}
+    if mode != "fd":
+        fields["energy"] = ([values[0]], [energy])
+    if mode not in ("stress", "fd"):
+        fields["forces"] = (values[9:], [component for row in forces for component in row])
+    errors = {}
+    ok = True
+    for key, (actual, reference) in fields.items():
+        errors[key] = [abs(x - y) for x, y in zip(actual, reference, strict=True)]
+        ok &= all(error <= (1e-9 * abs(ref) if twin else limits[key])
+                  for error, ref in zip(errors[key], reference, strict=True))
     return {"errors": errors, "ok": ok}
 
 
@@ -71,9 +75,10 @@ def main():
             modes.extend(("rotate", "stress", "fd", "mpi"))
         nat = int(re.search(r"\bnat=(\d+)", deck.read_text())[1])
         references = {"qe": qe_reference(pin, nat)}
+        twins = {}
         requests = [("cpu", args.logs, mode) for mode in modes]
         if args.cuda_logs:
-            requests.extend(("cuda", args.cuda_logs, mode) for mode in modes if mode != "mpi")
+            requests.extend(("cuda", args.cuda_logs, mode) for mode in modes if mode not in ("mpi", "fd"))
         for backend, directory, mode in requests:
             result = {"case": name, "backend": backend, "mode": mode}
             try:
@@ -82,13 +87,21 @@ def main():
                     raise ValueError("Missing combined CPU reference")
                 for source, reference in references.items():
                     result[source] = compare(values, mode, *reference)
-                result["ok"] = all(result[key]["ok"] for key in references)
+                measurement = (values[0], values[3:9],
+                               [values[pos:pos + 3] for pos in range(9, len(values), 3)])
+                if backend == "cpu":
+                    twins[mode] = measurement
+                elif mode in twins:
+                    result["cpu_twin"] = compare(values, mode, *twins[mode], twin=True)
+                else:
+                    raise ValueError(f"Missing CPU {mode} reference")
+                result["ok"] = all(result[key]["ok"] for key in references) and (
+                    backend == "cpu" or result["cpu_twin"]["ok"])
                 if mode != "fd":
                     result.update(entropy_energy_ry=values[1], magnetization=values[2])
                 if mode == "combined":
                     key = "serial" if backend == "cpu" else "cuda_combined"
-                    references[key] = (values[0], values[3:9],
-                                       [values[pos:pos + 3] for pos in range(9, len(values), 3)])
+                    references[key] = measurement
             except (OSError, ValueError) as error:
                 result.update(ok=False, error=str(error))
             print(json.dumps(result, allow_nan=False))

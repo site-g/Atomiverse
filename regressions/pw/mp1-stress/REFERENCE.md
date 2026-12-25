@@ -21,8 +21,8 @@ time reversal. UKS starts at 1/3 per H, not a fixed magnetization; the two
 channels share a chemical potential. The native density tolerance is 1e-9.
 The Si pair has nonlocal projectors; H has none. The initial H₃ PBEsol Γ
 .04-Ry trial (`c-e4815673-76d`) stopped in QE `electrons` with integrated
-charge 2.99330310 rather than 3. It is not a pin. The separate H₃ LSDA
-.04-Ry compressed −xx SCF failure remains open.
+charge 2.99330310 rather than 3. It is not a pin. The [signed-density replay](../mp-density-boundary/REFERENCE.md)
+covers the separate H₃ LSDA .04-Ry compressed −xx case.
 
 Run from the source copy in a fresh compute job (one directory per deck):
 
@@ -57,8 +57,12 @@ H₃ density shell gains ±(1,−4,−4) in five samples at 1e-5 and one at
 (Tack `c-09a3abd4-51f`).
 Run `python3 benchmarks/periodic/mp1_stress.py "$JOB" --pins "$JOB/pins.jsonl"`.
 
-For a second backend, add `--cuda-logs DIR` with the same filenames in a
-separate directory, excluding the CPU-only `.mpi` controls. A driver must
+Build the same client as CUDA C++20 with `COMPARE_CUDA` defined for the
+second backend. Add `--cuda-logs DIR` with the same filenames in a
+separate directory, excluding the CPU-only `.mpi` and `.fd` controls.
+For each CUDA request the `cpu_twin` comparison uses the matching CPU mode
+and orientation. The limit for each FP64 energy, force and stress component
+is 1e-9 times the absolute CPU value, including exact agreement at zero. A driver must
 emit its single `MP1` row only after convergence and charge checks. Each row
 contains free energy (Ha), signed entropy energy (Ry), magnetization,
 six stresses (eV/Å³) and, except for `stress` and `fd`, three forces per
@@ -66,6 +70,14 @@ atom (Ha/Bohr) in deck order. The checker rejects nonfinite, duplicate or
 wrong-length rows. In the JSON output `qe` and `serial` refer to the live
 pin and CPU combined result respectively. CUDA controls also compare with
 `cuda_combined`. Rotation applies to each reference before comparison.
+
+## CPU replay with analytic dispatch checked
+
+All 20 combined evaluations and eight controls passed against fresh QE 7.6
+pins. The largest combined errors were 1.54e-6 Ha, 1.11e-5 Ha/Bohr and
+3.64e-5 eV/Å³. Debug output confirmed native density grids of 28³ for Si₂
+and 16×14×14 for H₃. A link-time trap on `pw_stress_from_density` rejected
+numerical fallback. The separate strain control calls `pw_stress_fd` directly.
 
 ## Acceptance record
 

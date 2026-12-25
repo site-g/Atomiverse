@@ -29,3 +29,22 @@ def test_compare_uses_signed_components_not_difference_of_absolute_errors():
     assert result["errors"]["energy"] == pytest.approx([1.8e-5])
     assert result["errors"]["stress"] == pytest.approx([0.003] * 6)
     assert result["errors"]["forces"] == pytest.approx([1.8e-4] * 3)
+
+
+@pytest.mark.parametrize("lane", [0, *range(3, 12)])
+@pytest.mark.parametrize("reference", [-0.001, 0.0])
+def test_compare_twin_requires_relative_agreement_in_each_lane(lane, reference):
+    cpu = [reference] * 12
+    gpu = cpu.copy()
+    gpu[lane] += 2e-12
+    args = ("combined", cpu[0], cpu[3:9], [cpu[9:]])
+    assert mp1_stress.compare(gpu, *args)["ok"]
+    assert not mp1_stress.compare(gpu, *args, twin=True)["ok"]
+    gpu[lane] = reference * (1 + 5e-10)
+    assert mp1_stress.compare(gpu, *args, twin=True)["ok"]
+
+
+def test_compare_rotated_twin_uses_already_rotated_cpu_components():
+    values = [1, 0, 0, 2, 3, 1, 6, 4, 5, 8, 9, 7]
+    assert mp1_stress.compare(values, "rotate", 1, [1, 2, 3, 4, 5, 6], [[7, 8, 9]])["ok"]
+    assert mp1_stress.compare(values, "rotate", 1, values[3:9], [values[9:]], twin=True)["ok"]

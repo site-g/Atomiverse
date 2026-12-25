@@ -687,8 +687,9 @@ Complete-method solves stay outside unit tests: archived cases go to
   controls, including fresh MPI2 and independent deformation runs. The
   same two request shapes used eight final solves for full-mesh Si₂
   PBEsol and two for H₃ PBE Γ, each with one analytic tensor.
-  This does not qualify MP2/3, nominally empty spin channels, MP response
-  or the compressed H₃ LSDA sample.
+  MP2/3, nominally empty spin channels and MP response remain unqualified.
+  The [signed LSDA boundary](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/mp-density-boundary/REFERENCE.md)
+  now passes all three CPU cases including compressed H₃ against QE 7.6.
 - [x] `pw-analytic-stress-cuda-gamma-uks`: two immutable final spin ensembles,
   shared total/spin densities, nonlocal force/tensor accumulation and one
   publication for fixed occupations and nonempty spin channels. The current
@@ -708,6 +709,9 @@ Complete-method solves stay outside unit tests: archived cases go to
   component controls, matched-QE H3 plus a nonzero-projector spin case,
   full force/stress and all-nine frozen strains, request/lifecycle checks
   and native memcheck. Fixed-UKS or hydrogen-only coverage is insufficient.
+  The [CPU reference](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/sih-uks-fd/REFERENCE.md)
+  covers SiH and six H₃ functionals including PW86PBE. The stricter FP64
+  device comparison and full residency trace remain open.
 - [x] `pw-cuda-nl-force-stream`: both legacy nonlocal-force kernel launches
   now explicitly use the solver's borrowed stream. Captured before/after
   execution moves the twelve custom launches from the default stream to the

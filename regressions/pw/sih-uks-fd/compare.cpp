@@ -42,9 +42,14 @@ void compare(const std::string& name, cpu::xc::XCType functional) {
     }
     std::vector<std::shared_ptr<const electronic::NormConservingPotential>>
         potentials;
-    if (projector)
-        potentials.push_back(std::make_shared<cpu::pw::GthPseudopotential>(
-            molrs::Element::Si, "GTH-PBE-q4"));
+    if (projector) {
+        cpu::gpw::GthPotential silicon(molrs::Element::Si, "GTH-PBE-q4");
+#ifdef DISABLE_SI_PROJECTORS
+        silicon.channels.clear();
+#endif
+        potentials.push_back(
+            std::make_shared<cpu::pw::GthPseudopotential>(std::move(silicon)));
+    }
     potentials.push_back(std::make_shared<cpu::pw::GthPseudopotential>(
         molrs::Element::H, "GTH-PBE-q1"));
     Method method{potentials, 6., 1, functional};
@@ -66,10 +71,15 @@ void compare(const std::string& name, cpu::xc::XCType functional) {
     const auto final = method.last_result();
     if (std::abs(result.e_entropy - final.e_entropy) > 1e-8)
         throw std::runtime_error("reference entropy mismatch");
-#ifdef COMPARE_CUDA
     if (projector) {
+#ifdef COMPARE_CUDA
         Method reused(std::move(method));
+#else
+        auto& reused = method;
+#endif
         const auto verify = [&] {
+            if (!reused.last_result().converged)
+                throw std::runtime_error("repeated SCF failed");
             std::size_t index = 0;
             for (int atom = 0; atom < atoms; ++atom)
                 for (auto key : {kAtom_fx, kAtom_fy, kAtom_fz}) {
@@ -88,12 +98,17 @@ void compare(const std::string& name, cpu::xc::XCType functional) {
         };
         frame.span(kAtom_x)[1] += .1;
         reused.stress(frame);
-        if (std::abs(reused.last_result().energy_ha - final.energy_ha) < 1e-6)
+        if (!reused.last_result().converged
+            || !(std::abs(reused.last_result().energy_ha - final.energy_ha)
+                 >= 1e-6))
             throw std::runtime_error("unchanged energy after displacement");
         frame.span(kAtom_x)[1] = positions[3][0];
         reused.stress(frame);
+        if (!reused.last_result().converged)
+            throw std::runtime_error("restored stress SCF failed");
         reused.forces(frame);
         verify();
+#ifdef COMPARE_CUDA
         reused.degauss = 0;
         try {
             reused.stress(frame);
@@ -113,8 +128,8 @@ void compare(const std::string& name, cpu::xc::XCType functional) {
             if (!(std::abs(nested.energy_ha - result.energy_ha) <= 1e-5))
                 throw std::runtime_error("borrowed result mismatch");
         }
-    }
 #endif
+    }
     std::cout << std::setprecision(17) << "{\"case\":\"" << name
               << "\",\"converged\":" << (result.converged && final.converged)
               << ",\"energy_ha\":" << result.energy_ha
@@ -145,4 +160,5 @@ int main() {
     compare<Method>("h3-uks-pbesol", Model::PBEsol);
     compare<Method>("h3-uks-revpbe", Model::RevPBE);
     compare<Method>("h3-uks-rpbe", Model::RPBE);
+    compare<Method>("h3-uks-pw86pbe", Model::PW86PBE);
 }
