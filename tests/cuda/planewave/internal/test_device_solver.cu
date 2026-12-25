@@ -51,6 +51,46 @@ void require(bool ok, const char* s) {
         throw std::runtime_error(s);
 }
 
+TEST(DeviceBandSolver, FillFermiWeightsUnequalFixedPrefixesOnce) {
+    Resources gpu;
+    auto* state = gpu.allocate<dev::FermiState>(1);
+    auto* spectrum = gpu.allocate<double>(8);
+    auto* weights = gpu.allocate<double>(2);
+    auto* occupations = gpu.allocate<double>(8);
+    const double levels[] = {1, 2, 3, 4, 5, 6, 7, 8}, wk[] = {.25, .75};
+    ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), gpu.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(spectrum, levels, sizeof(levels),
+                                   cudaMemcpyHostToDevice, gpu.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(weights, wk, sizeof(wk),
+                                   cudaMemcpyHostToDevice, gpu.stream));
+    dev::DeviceBandSolver::fill_fermi(spectrum, occupations, state, 2, 2, 3, 0,
+                                      gpu.stream, electronic::Smearing::none, 2,
+                                      weights, 2);
+    dev::FermiState result{};
+    double values[8];
+    ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(values, occupations, sizeof(values),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+    EXPECT_EQ(result.failure, 0);
+    EXPECT_EQ(result.charge, 3);
+    EXPECT_EQ(result.magnetization, 1);
+    EXPECT_EQ(result.band, 12.5);
+    EXPECT_EQ(result.mu, 0);
+    EXPECT_EQ(result.entropy_energy, 0);
+    for (int i = 0; i < 8; ++i)
+        EXPECT_EQ(values[i], i % 4 == 3 ? 0. : wk[i / 4]);
+}
+
+TEST(DeviceBandSolver, FillFermiRejectsInvalidFixedPopulations) {
+    for (int alpha : {0, 3, 4})
+        EXPECT_THROW(dev::DeviceBandSolver::fill_fermi(
+                         nullptr, nullptr, nullptr, 2, 2, 3, 0, nullptr,
+                         electronic::Smearing::none, 1, nullptr, alpha),
+                     std::invalid_argument);
+}
+
 TEST(DeviceBandSolver, FillFermiSharesChemicalPotentialAcrossSpinChannels) {
     Resources resources;
     auto* spectrum = resources.allocate<double>(4);
@@ -96,8 +136,9 @@ TEST(DeviceBandSolver, FillFermiPreservesSignedWeightedMp1Panels) {
     ATV_CUDA_CHECK(cudaMemcpyAsync(wk, k, sizeof(k), cudaMemcpyHostToDevice,
                                    resources.stream));
     ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), resources.stream));
-    dev::DeviceBandSolver::fill_fermi(spectrum, occupations, state, 2, 2, 2, 1.,
-                                      resources.stream, true, 2, wk);
+    dev::DeviceBandSolver::fill_fermi(
+        spectrum, occupations, state, 2, 2, 2, 1., resources.stream,
+        electronic::Smearing::methfessel_paxton, 2, wk);
     dev::FermiState result{};
     double values[8];
     ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
@@ -137,10 +178,11 @@ TEST(DeviceBandSolver, FillFermiStopsOnAnInsulatingPlateau) {
     auto* state = gpu.allocate<dev::FermiState>(1);
     ATV_CUDA_CHECK(cudaMemcpyAsync(spectrum, levels, sizeof(levels),
                                    cudaMemcpyHostToDevice, gpu.stream));
-    for (bool mp1 : {false, true}) {
+    for (auto kind : {electronic::Smearing::fermi_dirac,
+                      electronic::Smearing::methfessel_paxton}) {
         ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), gpu.stream));
         dev::DeviceBandSolver::fill_fermi(spectrum, occupations, state, 2, 1, 2,
-                                          .01, gpu.stream, mp1);
+                                          .01, gpu.stream, kind);
         dev::FermiState result{};
         ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
                                        cudaMemcpyDeviceToHost, gpu.stream));
@@ -165,7 +207,8 @@ TEST(DeviceBandSolver, FillFermiRetriesSignedBracketForOverflowingCurvature) {
                                    cudaMemcpyHostToDevice, gpu.stream));
     ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), gpu.stream));
     dev::DeviceBandSolver::fill_fermi(spectrum, gpu.allocate<double>(2), state,
-                                      2, 1, 1, width, gpu.stream, true);
+                                      2, 1, 1, width, gpu.stream,
+                                      electronic::Smearing::methfessel_paxton);
     dev::FermiState result{};
     ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
                                    cudaMemcpyDeviceToHost, gpu.stream));

@@ -80,7 +80,7 @@ bool frozen_functional_admitted(bool spin, electronic::Smearing filling,
            && p.mesh.kg.kpoints.size() == p.mesh.gv_k.size()
            && ((p.mesh.gv_k.size() == 1
                 && p.mesh.gv_k[0].kvec.norm_squared() == 0)
-               || ((mp1 || (!spin && fermi_dirac)) && p.mesh.gv_k.size() > 1));
+               || p.mesh.gv_k.size() > 1);
 }
 using Step = std::function<void(int)>;
 class PwStage final : public cuda::Component {
@@ -544,8 +544,6 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                 : std::nullopt,
             den.stream(), forces_out || force_target, stress_out != nullptr,
             cpu::pw::internal::band_residual_target(tol));
-    if (use_smear)
-        solver.ensure_ritz_cache(spin_polarized ? 2 : 1);
 
     // Same convergence policy object the CPU backend uses (warmup = 2); the
     // device reduces ‖ρ − ρ_old‖₂ itself, so feed the norm overload.
@@ -558,19 +556,28 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     AccReal e_band = 0;
     cpu::pw::internal::RestrictedBands bands(
         use_smear && !spin_polarized ? n_kpts : 0);
-    // Qualified smearing on the plain PW plan runs as one resident device
+    // Qualified filling on the plain PW plan runs as one resident device
     // graph: Davidson, filling, density, mixing and the convergence test all
     // stay on the stream; the host reads one FermiState at the end.
     const int limit = budget < 0 ? max_iter : budget;
+    const auto components = this->plan_.components();
+    const bool plain =
+        std::all_of(components.begin(), components.end(), [&](auto* component) {
+            return component == &loop_->veff_stage
+                   || component == &loop_->diag_stage
+                   || component == &loop_->density_stage
+                   || component == &loop_->mix_stage
+                   || component == &loop_->criterion;
+        });
     const bool resident =
-        ((smearing == electronic::Smearing::fermi_dirac
-          && (frozen_slice
-              || (n_kpts == 1 && prob.mesh.gv_k[0].kvec.norm_squared() == 0)))
-         || (smearing == electronic::Smearing::methfessel_paxton
-             && frozen_slice))
+        (frozen_slice
+         || (smearing == electronic::Smearing::fermi_dirac && n_kpts == 1
+             && prob.mesh.gv_k[0].kvec.norm_squared() == 0))
         && limit > 0 && this->criteria_.size() == 1
-        && this->criteria_[0] == &loop_->criterion
-        && this->plan_.components().size() == 5 && CUDART_VERSION >= 12040;
+        && this->criteria_[0] == &loop_->criterion && plain
+        && CUDART_VERSION >= 12040;
+    if (use_smear || resident)
+        solver.ensure_ritz_cache(spin_polarized ? 2 : 1);
     auto publish_scf = [&](const internal::FermiState& final) {
         constexpr double ry = cpu::pw::qe_units::rydberg_to_hartree;
         result_.iterations = final.iterations;
@@ -595,19 +602,19 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     const bool require_convergence = stress_out && !stress_kept;
     std::unique_ptr<internal::DeviceDensity> predictor;
     if (resident) {
-        if (!spin_polarized && xc == cpu::xc::XCType::PBE && limit > 1
+        if (use_smear && !spin_polarized && xc == cpu::xc::XCType::PBE
+            && limit > 1
             && band_target < cpu::pw::internal::BandTolerance::kInitialHa)
             predictor = std::make_unique<internal::DeviceDensity>(
                 prob.grid(), ws.density().total, mix_beta, 1, xc, false, 0, 0,
                 n_elec, den.stream(), true);
         this->status_.reset();
         this->metrics_ = ConvergenceMetrics{};
-        solver.enqueue_fermi(
-            den, spin_polarized ? 2 : 1, n_elec, degauss_ha, vol_bohr,
-            prob.ions.ew_total, tol, limit,
-            frozen ? frozen->scf_destination() : nullptr,
-            smearing == electronic::Smearing::methfessel_paxton,
-            prob.mesh.kg.weights, predictor.get(), require_convergence);
+        solver.enqueue_fermi(den, spin_polarized ? 2 : 1, n_elec, degauss_ha,
+                             vol_bohr, prob.ions.ew_total, tol, limit,
+                             frozen ? frozen->scf_destination() : nullptr,
+                             smearing, n_alpha, prob.mesh.kg.weights,
+                             predictor.get(), require_convergence);
         if (!frozen)
             publish_scf(solver.retrieve_fermi());
     } else if (spin_polarized && use_smear) {

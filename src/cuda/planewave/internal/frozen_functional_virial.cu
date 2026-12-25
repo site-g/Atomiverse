@@ -305,7 +305,8 @@ __global__ void certify_spin_reference(const cufftDoubleComplex* before_a,
 // FD occupations are probabilities. MP1 weights may be signed.
 __global__ void spin_charge_packet(const cufftDoubleComplex* C, const double* f,
                                    int ng, int nb, bool fixed, bool mp1,
-                                   bool first, FixedSpinOccupations occupied,
+                                   bool first, double weight,
+                                   FixedSpinOccupations occupied,
                                    const cufftDoubleComplex* ra,
                                    const cufftDoubleComplex* rb, int zero,
                                    double omega, SpinChargePacket* out) {
@@ -316,8 +317,8 @@ __global__ void spin_charge_packet(const cufftDoubleComplex* C, const double* f,
     for (int spin = 0; spin < 2; ++spin) {
         for (int b = 0; b < nb; ++b) {
             int band = spin * nb + b;
-            double occ = f[band], expected = b < count[spin] ? 1. : 0.;
-            v.finite &= isfinite(occ) && (mp1 || (occ >= 0 && occ <= 1));
+            double occ = f[band], expected = b < count[spin] ? weight : 0.;
+            v.finite &= isfinite(occ) && (mp1 || (occ >= 0 && occ <= weight));
             if (fixed)
                 v.prefix_exact &=
                     __double_as_longlong(occ) == __double_as_longlong(expected);
@@ -387,7 +388,7 @@ struct FrozenFunctionalWorkspace::Impl {
     // Cold host sources and all readback destinations outlive release()'s drain.
     std::array<std::vector<double>, 3> G, q;
     std::vector<double> R, slope, couplings, local_value, local_slope,
-        positions, occupation, ionic_force;
+        positions, ionic_force;
     std::vector<cufftDoubleComplex> structure;
     // NLCC (empty without a core): form factors [species][G] for the force,
     // the phase-weighted radial slope per G for the stress.
@@ -652,9 +653,7 @@ struct FrozenFunctionalWorkspace::Impl {
         dh = upload(density_modes.h);
         dk = upload(density_modes.k);
         dl = upload(density_modes.l);
-        df = filling == electronic::Smearing::none
-                 ? upload(occupation)
-                 : allocate<double>(std::size_t(packed_bands) * weights.size());
+        df = allocate<double>(std::size_t(packed_bands) * weights.size());
         if (need_force) {
             d_atom_species = upload(atom_species);
             d_ionic_force = upload(ionic_force);
@@ -791,9 +790,9 @@ struct FrozenFunctionalWorkspace::Impl {
             require((functional == cpu::xc::XCType::LSDA
                      || cpu::xc::has_pbe_correlation(functional))
                         && stream && bands > 0
-                        && (weights.size() == 1
-                                ? mesh.gv_k.front().kvec.norm_squared() == 0
-                                : mp1 || (!polarized && fd))
+                        && (weights.size() > 1
+                            || (weights.size() == 1
+                                && mesh.gv_k.front().kvec.norm_squared() == 0))
                         && ng0 > 0 && filling_valid,
                     "frozen functional admission");
             require(!polarized || bands <= std::numeric_limits<int>::max() / 2,
@@ -824,15 +823,6 @@ struct FrozenFunctionalWorkspace::Impl {
             value.stress_requested = need_stress;
             if (need_force)
                 force_values.resize(3 * natoms);
-            occupation.assign(
-                packed_bands,
-                filling == electronic::Smearing::none && !polarized ? 2. : 0.);
-            if (fixed_spin) {
-                for (int b = 0; b < fixed_spin->alpha; ++b)
-                    occupation[b] = 1;
-                for (int b = 0; b < fixed_spin->beta; ++b)
-                    occupation[bands + b] = 1;
-            }
             prepare_ionic(f, ions);
             tabulate_local(ions, density_modes);
             const auto radial_count = tabulate_projectors(ions, mesh);
@@ -854,15 +844,17 @@ struct FrozenFunctionalWorkspace::Impl {
         const int points = static_cast<int>(weights.size());
         const cufftDoubleComplex* previous = nullptr;
         int previous_rows = 0;
-        den.hartree();
+        if (!resident)
+            den.hartree();
         if (polarized) {
             for (int channel = 0; channel < 2; ++channel)
                 ATV_CUDA_CHECK(
                     cudaMemcpyAsync(rho_ref_spin[channel], view->rho[channel],
                                     ng0 * sizeof(cufftDoubleComplex),
                                     cudaMemcpyDeviceToDevice, stream));
-            den.exchange_correlation_spin();
-        } else {
+            if (!resident)
+                den.exchange_correlation_spin();
+        } else if (!resident) {
             den.exchange_correlation();
             den.assemble_veff();
         }
@@ -898,12 +890,10 @@ struct FrozenFunctionalWorkspace::Impl {
                     merge_status<<<1, 1, 0, stream>>>(total, panel_status);
             }
         }
-        if (filling != electronic::Smearing::none)
-            DeviceBandSolver::fill_fermi(
-                d_spectrum, df, &device_packet->filling, bands,
-                value.spin_channels, n_elec, width_ha, stream,
-                filling == electronic::Smearing::methfessel_paxton, points,
-                d_weights);
+        DeviceBandSolver::fill_fermi(
+            d_spectrum, df, &device_packet->filling, bands, value.spin_channels,
+            n_elec, width_ha, stream, filling, points, d_weights,
+            fixed_spin ? fixed_spin->alpha : 0);
         solver.bind_grids(rho_acc, den.effective_potential());
         try {
             for (int channel = 0; channel < value.spin_channels; ++channel) {
@@ -947,8 +937,9 @@ struct FrozenFunctionalWorkspace::Impl {
                 dC + offsets[k], df + k * packed_bands, geometries[k].q.count,
                 bands, fixed_spin.has_value(),
                 filling == electronic::Smearing::methfessel_paxton, k == 0,
-                fixed_spin.value_or(FixedSpinOccupations{}), rho_orb_spin[0],
-                rho_orb_spin[1], zero_index, volume_bohr, device_spin_charge);
+                weights[k], fixed_spin.value_or(FixedSpinOccupations{}),
+                rho_orb_spin[0], rho_orb_spin[1], zero_index, volume_bohr,
+                device_spin_charge);
         ATV_CUDA_CHECK(cudaGetLastError());
         if (need_stress) {
             FrozenSpinDomainInput domain{

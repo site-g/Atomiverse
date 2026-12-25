@@ -25,6 +25,7 @@
 #include "atomiverse/core/precision.h"
 #include "atomiverse/cpu/planewave/internal/g_vector.h"
 #include "atomiverse/cpu/planewave/internal/pw_workspace.h"
+#include "atomiverse/electronic/smearing.h"
 #include <atomiverse/cuda/device/compat/cublas_v2.h>
 #include <atomiverse/cuda/device/compat/cuda_runtime.h>
 #include <atomiverse/cuda/device/compat/cufft.h>
@@ -174,15 +175,17 @@ class DeviceBandSolver {
     /// @brief `solve` at the constructor's residual threshold, without
     ///        warm-start guesses.
     void solve(xt::xarray<AccReal>& eigenvalues, int max_iter);
-    static void fill_fermi(const double* spectrum, double* occupations,
-                           FermiState* state, int bands, int channels,
-                           int electrons, double width, cudaStream_t stream,
-                           bool mp1 = false, int points = 1,
-                           const double* weights = nullptr);
+    static void
+    fill_fermi(const double* spectrum, double* occupations, FermiState* state,
+               int bands, int channels, int electrons, double width,
+               cudaStream_t stream,
+               electronic::Smearing filling = electronic::Smearing::fermi_dirac,
+               int points = 1, const double* weights = nullptr, int alpha = 0);
     void enqueue_fermi(DeviceDensity& density, int channels, int electrons,
                        double width, double volume, double ewald,
                        double tolerance, int budget, FermiState* destination,
-                       bool mp1, std::span<const double> weights,
+                       electronic::Smearing filling, int alpha,
+                       std::span<const double> weights,
                        DeviceDensity* predictor, bool require_convergence);
     /// @brief Seal the resident graph after recording all derivative consumers.
     void launch_fermi();

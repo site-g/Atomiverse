@@ -215,8 +215,11 @@ __device__ double fermi_fraction(double argument) {
 // MP1 uses the first Hermite correction of QE wgauss (x = (epsilon-mu)/sigma).
 __global__ void fill_spectrum(const double* spectrum, double* occupations,
                               FermiState* state, int bands, int channels,
-                              int electrons, double width, bool mp1, int points,
-                              const double* weights) {
+                              int electrons, double width,
+                              electronic::Smearing filling, int alpha,
+                              int points, const double* weights) {
+    const bool fixed = filling == electronic::Smearing::none;
+    const bool mp1 = filling == electronic::Smearing::methfessel_paxton;
     const int count = bands * channels * points;
     const double degeneracy = 2. / channels;
     auto factor = [&](int i) {
@@ -230,7 +233,7 @@ __global__ void fill_spectrum(const double* spectrum, double* occupations,
         hi = fmax(hi, spectrum[i]);
         capacity += factor(i);
     }
-    if (capacity < electrons)
+    if (!fixed && capacity < electrons)
         state->failure = 1;
     lo -= 10 * width;
     hi += 10 * width;
@@ -275,7 +278,7 @@ __global__ void fill_spectrum(const double* spectrum, double* occupations,
         state->failure = 1;
         return 0.;
     };
-    double mu = bisect(mp1);
+    double mu = fixed ? 0. : bisect(mp1);
     if (mp1) {
         // QE efermig minimizes the squared count error from a Gaussian
         // root. Backtrack as on CPU, then retry with a signed bracket.
@@ -318,15 +321,20 @@ __global__ void fill_spectrum(const double* spectrum, double* occupations,
         0;
     for (int i = 0; i < count; ++i) {
         int spin = i / (points * bands), point = i / bands % points;
-        double x = (spectrum[i] - mu) / width;
-        double occupation = factor(i) * fraction(x, false);
+        // Eigenvalues are spin-major, consumers walk k-major panels.
+        const int prefix =
+            channels == 1 ? bands : (spin ? electrons - alpha : alpha);
+        const double x = fixed ? 0. : (spectrum[i] - mu) / width;
+        const double occupation =
+            factor(i)
+            * (fixed ? double(i % bands < prefix) : fraction(x, false));
         occupations[(point * channels + spin) * bands + i % bands] = occupation;
         state->charge += occupation;
         if (channels == 2)
             state->magnetization += spin ? -occupation : occupation;
         state->band += occupation * spectrum[i];
         double distance = fabs(x);
-        if (distance <= 40)
+        if (!fixed && distance <= 40)
             state->entropy_energy -=
                 width * factor(i)
                 * (mp1 ? .5 * (.5 - x * x) * gaussian(x)
@@ -1504,23 +1512,34 @@ void DeviceBandSolver::initialize_panel(int max_iter, double tolerance,
 void DeviceBandSolver::fill_fermi(const double* spectrum, double* occupations,
                                   FermiState* state, int bands, int channels,
                                   int electrons, double width,
-                                  cudaStream_t stream, bool mp1, int points,
-                                  const double* weights) {
+                                  cudaStream_t stream,
+                                  electronic::Smearing filling, int points,
+                                  const double* weights, int alpha) {
+    const bool fixed = filling == electronic::Smearing::none;
+    const bool valid =
+        fixed
+            ? (channels == 1 ? electrons == 2LL * bands
+                             : alpha > 0 && alpha <= bands && electrons > alpha
+                                   && electrons - alpha <= bands)
+            : (filling == electronic::Smearing::fermi_dirac
+               || filling == electronic::Smearing::methfessel_paxton)
+                  && std::isfinite(width) && width > 0;
     if (points < 1 || (points > 1 && !weights) || bands < 1
         || (channels != 1 && channels != 2) || electrons <= 0
         || bands > INT_MAX / channels / points || electrons > 2LL * bands
-        || !std::isfinite(width) || width <= 0)
+        || !valid)
         throw std::invalid_argument("invalid PW spectrum or width");
     fill_spectrum<<<1, 1, 0, stream>>>(spectrum, occupations, state, bands,
-                                       channels, electrons, width, mp1, points,
-                                       weights);
+                                       channels, electrons, width, filling,
+                                       alpha, points, weights);
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 
 void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
                                      int electrons, double width, double volume,
                                      double ewald, double tolerance, int budget,
-                                     FermiState* destination, bool mp1,
+                                     FermiState* destination,
+                                     electronic::Smearing filling, int alpha,
                                      std::span<const double> weights,
                                      DeviceDensity* predictor,
                                      bool require_convergence) {
@@ -1530,7 +1549,9 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         || (channels != 1 && channels != 2) || ritz_spins_ < channels)
         throw std::invalid_argument("invalid PW smearing graph binding");
     bind_kpoint(0);
-    if (channels == 1)
+    const bool adaptive =
+        channels == 1 && filling != electronic::Smearing::none;
+    if (adaptive)
         d_seed_backup_ = device_alloc<cufftDoubleComplex>(
             2 * std::size_t(ng_cap_) * cap_sub_);
     const std::size_t levels = std::size_t(channels) * n_bands_ * n_kpts_;
@@ -1577,8 +1598,8 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         for (int k = 0; k < n_kpts_; ++k) {
             bind_kpoint(k);
             initialize_panel(40, tolerance_, cached_ritz(k, spin), state,
-                             channels == 1);
-            if (channels == 1
+                             adaptive);
+            if (adaptive
                 && n_sub0_ + n_bands_
                        < panel_capacity(ng_, n_sub0_, n_bands_)) {
                 const auto* previous = cached_ritz(k, spin);
@@ -1599,7 +1620,7 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         }
     }
     fill_fermi(d_levels_, occupations, state, n_bands_, channels, electrons,
-               width, stream_, mp1, n_kpts_, d_weights);
+               width, stream_, filling, n_kpts_, d_weights, alpha);
     for (int spin = 0; spin < channels; ++spin) {
         density.zero_accumulator();
         for (int k = 0; k < n_kpts_; ++k) {
@@ -1622,13 +1643,8 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
     else
         density.mix(0, &state->iterations);
     finish_iteration<<<1, 1, 0, stream_>>>(state, terms, ewald, tolerance,
-                                           budget, tolerance_, channels == 1,
-                                           outer);
+                                           budget, tolerance_, adaptive, outer);
     end_capture();
-    if (!destination) {
-        launch_fermi();
-        return;
-    }
     // A large mesh can saturate the host launch queue even within a
     // straight-line graph. Keep the complete derivative tail in one
     // conditional body, dispatched by the device after the SCF loop.
@@ -1654,6 +1670,20 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
     end_capture();
     derivatives_ = branch.conditional.phGraph_out[0];
     begin_capture(derivatives_);
+    // Rebuild from the accepted mixed density. Derivative consumers assemble
+    // each spin potential just before its k sweep on this same stream.
+    density.hartree();
+    if (channels == 2)
+        density.exchange_correlation_spin();
+    else {
+        density.exchange_correlation();
+        density.assemble_veff();
+    }
+    if (!destination) {
+        if (channels == 2)
+            density.assemble_veff_spin(0);
+        launch_fermi();
+    }
 #else
     throw std::runtime_error("PW smearing graph requires CUDA 12.4");
 #endif
