@@ -1715,6 +1715,11 @@ void DeviceBandSolver::launch_fermi() {
     // Retain both graphs through retrieval. Destroying an executing
     // conditional graph can block until the last iteration.
     ATV_CUDA_CHECK(cudaGraphInstantiate(&scf_graph_, run_, 0));
+#if CUDART_VERSION >= 12040
+    // Separate upload from execution. With sixteen spin/k panels a lazy
+    // first upload can keep cudaGraphLaunch blocked through the SCF loop.
+    ATV_CUDA_CHECK(cudaGraphUpload(scf_graph_, stream_));
+#endif
     ATV_CUDA_CHECK(cudaGraphLaunch(scf_graph_, stream_));
 }
 

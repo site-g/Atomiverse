@@ -110,11 +110,13 @@ above tolerance in O(Nbands NG) work. As on CPU, restart only if those
 directions exceed the remaining space. Reserving a full band block
 instead can change the accepted density enough to fail force parity.
 
-Graph capture includes the final sweep and derivative consumers so
-submitting many k panels cannot fill the host launch queue during SCF.
-CUDA graph node traces for H₃ PBE Γ and full-mesh Si₂ PBEsol show two
-and eight final certificates respectively. In each trace the global
-fill follows the last certificate. Qualification and frame publication
+The solver uploads the graph before launch on the same stream. This
+separates the first upload from execution on larger meshes. A device
+condition admits the derivative sweep only after a successful SCF.
+CUDA graph node traces for H₃ PBE Γ, full-mesh Si₂ PBEsol and full-mesh
+H₃ LSDA show two, eight and sixteen final certificates respectively.
+In each trace the global
+Qualification and frame publication
 precede the only pinned result transfer.
 
 ## CPU replay with analytic dispatch checked
