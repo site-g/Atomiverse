@@ -50,7 +50,7 @@ class DeviceDensity;
 
 struct FermiState {
     double mu, charge, magnetization, band, entropy_energy;
-    double energy, previous, residual;
+    double energy, previous, residual, band_threshold;
     int iterations, failure;
     bool converged;
 };
@@ -175,10 +175,13 @@ class DeviceBandSolver {
     void solve(xt::xarray<AccReal>& eigenvalues, int max_iter);
     static void fill_fermi(const double* spectrum, double* occupations,
                            FermiState* state, int bands, int channels,
-                           int electrons, double width, cudaStream_t stream);
+                           int electrons, double width, cudaStream_t stream,
+                           bool mp1 = false, int points = 1,
+                           const double* weights = nullptr);
     void enqueue_fermi(DeviceDensity& density, int channels, int electrons,
                        double width, double volume, double ewald,
-                       double tolerance, int budget, FermiState* destination);
+                       double tolerance, int budget, FermiState* destination,
+                       bool mp1, std::span<const double> weights);
     FermiState retrieve_fermi();
 
     /// @brief rho_accum += weight·occ·|ψ_b(r)|²/Ω over the first `n_occ`
@@ -322,7 +325,9 @@ class DeviceBandSolver {
 
   private:
     void initialize_panel(int rounds, double tolerance,
-                          const cufftDoubleComplex* guesses);
+                          const cufftDoubleComplex* guesses,
+                          const FermiState* scf = nullptr,
+                          bool adaptive = false);
     void enqueue_solve(int max_iter, double tolerance,
                        const cufftDoubleComplex* guesses);
     void enqueue_norms(FinalBandDestination out);

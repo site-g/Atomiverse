@@ -9,6 +9,7 @@
 #include "atomiverse/cpu/planewave/internal/pw_setup.h"
 #include "atomiverse/cuda/device/error.cuh"
 #include "atomiverse/cuda/planewave/internal/device_solver.cuh"
+#include "atomiverse/electronic/smearing.h"
 #include <algorithm>
 #include <array>
 #include <atomiverse/cuda/device/compat/cuda_runtime.h>
@@ -77,6 +78,100 @@ TEST(DeviceBandSolver, FillFermiSharesChemicalPotentialAcrossSpinChannels) {
     EXPECT_NEAR(result.band, -1000. - .5 * std::log(3.), 1e-12);
     EXPECT_NEAR(result.entropy_energy, 1.5 * std::log(.75) + .5 * std::log(.25),
                 1e-13);
+}
+
+TEST(DeviceBandSolver, FillFermiPreservesSignedWeightedMp1Panels) {
+    Resources resources;
+    const std::vector<double> levels = {-1.3, .25, -1.5, .6,
+                                        -.4,  1.6, -.7,  1.4};
+    const std::vector<double> weights = {.25, .25, .75, .75,
+                                         .25, .25, .75, .75};
+    const double k[] = {.25, .75};
+    auto* spectrum = resources.allocate<double>(8);
+    auto* occupations = resources.allocate<double>(8);
+    auto* wk = resources.allocate<double>(2);
+    auto* state = resources.allocate<dev::FermiState>(1);
+    ATV_CUDA_CHECK(cudaMemcpyAsync(spectrum, levels.data(), 8 * sizeof(double),
+                                   cudaMemcpyHostToDevice, resources.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(wk, k, sizeof(k), cudaMemcpyHostToDevice,
+                                   resources.stream));
+    ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), resources.stream));
+    dev::DeviceBandSolver::fill_fermi(spectrum, occupations, state, 2, 2, 2, 1.,
+                                      resources.stream, true, 2, wk);
+    dev::FermiState result{};
+    double values[8];
+    ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
+                                   cudaMemcpyDeviceToHost, resources.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(values, occupations, sizeof(values),
+                                   cudaMemcpyDeviceToHost, resources.stream));
+    ATV_CUDA_CHECK(cudaStreamSynchronize(resources.stream));
+    constexpr auto mp = electronic::Smearing::methfessel_paxton;
+    const double mu =
+        electronic::find_fermi_level(levels, weights, 2, 1., mp, 1, 1.);
+    EXPECT_EQ(result.failure, 0);
+    EXPECT_NEAR(result.mu, mu, 1e-11);
+    EXPECT_NEAR(result.charge, 2., 1e-10);
+    EXPECT_GT(values[0], k[0]);
+    EXPECT_LT(values[7], 0.);
+    double entropy = 0;
+    for (int i = 0; i < 8; ++i) {
+        const int j = (i / 2 % 2) * 4 + (i / 4) * 2 + i % 2;
+        EXPECT_NEAR(values[j],
+                    weights[i]
+                        * electronic::smear_f_spinor(levels[i], mu, 1., mp),
+                    1e-11);
+        entropy += weights[i]
+                   * electronic::smear_entropy_spinor(levels[i], mu, 1., mp);
+    }
+    EXPECT_NEAR(result.entropy_energy, -entropy, 1e-11);
+}
+
+TEST(DeviceBandSolver, FillFermiStopsOnAnInsulatingPlateau) {
+    Resources gpu;
+    const double levels[] = {-2., 1.};
+    auto* spectrum = gpu.allocate<double>(2);
+    auto* occupations = gpu.allocate<double>(2);
+    auto* state = gpu.allocate<dev::FermiState>(1);
+    ATV_CUDA_CHECK(cudaMemcpyAsync(spectrum, levels, sizeof(levels),
+                                   cudaMemcpyHostToDevice, gpu.stream));
+    for (bool mp1 : {false, true}) {
+        ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), gpu.stream));
+        dev::DeviceBandSolver::fill_fermi(spectrum, occupations, state, 2, 1, 2,
+                                          .01, gpu.stream, mp1);
+        dev::FermiState result{};
+        ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
+                                       cudaMemcpyDeviceToHost, gpu.stream));
+        ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+        EXPECT_EQ(result.failure, 0);
+        EXPECT_DOUBLE_EQ(result.mu, -.5);
+        EXPECT_DOUBLE_EQ(result.charge, 2.);
+        EXPECT_DOUBLE_EQ(result.entropy_energy, 0.);
+    }
+}
+
+TEST(DeviceBandSolver, FillFermiRetriesSignedBracketForOverflowingCurvature) {
+    // Scaling both the spectrum and sigma leaves the occupations invariant.
+    // At this scale the squared count derivative exceeds DBL_MAX, so the
+    // Gaussian seed must be corrected by signed bisection.
+    constexpr double width = 1e-155;
+    const double levels[] = {0., width};
+    Resources gpu;
+    auto* spectrum = gpu.allocate<double>(2);
+    auto* state = gpu.allocate<dev::FermiState>(1);
+    ATV_CUDA_CHECK(cudaMemcpyAsync(spectrum, levels, sizeof(levels),
+                                   cudaMemcpyHostToDevice, gpu.stream));
+    ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), gpu.stream));
+    dev::DeviceBandSolver::fill_fermi(spectrum, gpu.allocate<double>(2), state,
+                                      2, 1, 1, width, gpu.stream, true);
+    dev::FermiState result{};
+    ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+    const auto reference = electronic::find_fermi_level(
+        {0., 1.}, {1., 1.}, 1., 1., electronic::Smearing::methfessel_paxton);
+    EXPECT_EQ(result.failure, 0);
+    EXPECT_NEAR(result.charge, 1., 1e-10);
+    EXPECT_NEAR(result.mu / width, reference, 2e-10);
 }
 
 TEST(DeviceBandSolver, FillFermiLatchesNonfiniteSpectrum) {
@@ -184,6 +279,45 @@ TEST(DeviceBandSolver, EnqueueFinalBandsCertifiesFreeElectronSpectrum) {
     EXPECT_NEAR(levels[1], 2 * M_PI * M_PI / 25, 1e-12);
     EXPECT_LT(result.max_residual_ha, 1e-12);
     EXPECT_LT(result.max_normalization_error, 1e-12);
+}
+
+TEST(DeviceBandSolver, EnqueueFinalBandsKeepsRaggedPanelDestinationsSeparate) {
+    FinalDensityCase fixture;
+    auto& gpu = fixture.gpu;
+    auto& mesh = fixture.mesh;
+    auto smaller = mesh.gv_k.front();
+    smaller.h.pop_back();
+    smaller.k.pop_back();
+    smaller.l.pop_back();
+    smaller.g.pop_back();
+    smaller.ekin.pop_back();
+    mesh.gv_k.push_back(smaller);
+    mesh.kb_proj_k.resize(2);
+    mesh.atom_wfc_k.resize(2);
+    dev::DeviceBandSolver solver(kN, kN, kN, 2, gpu.stream);
+    solver.bind_grids(fixture.rho, fixture.veff);
+    solver.build_kpoints(mesh, {}, kVolume, {});
+    auto* spectrum = gpu.allocate<double>(4);
+    auto* status = gpu.allocate<dev::FinalBandStatus>(2);
+    auto* panels = gpu.allocate<cuDoubleComplex>(10);
+    auto* work = gpu.allocate<cuDoubleComplex>(6);
+    auto* norms = gpu.allocate<double>(4);
+    for (int k = 0; k < 2; ++k) {
+        solver.bind_kpoint(k);
+        solver.enqueue_final_bands(
+            {mesh.gv_k[k].count(), 2, panels + 6 * k, work, norms, {}, k},
+            spectrum + 2 * k, status + k, 1e-6);
+    }
+    dev::FinalBandStatus result[2]{};
+    double levels[4];
+    ATV_CUDA_CHECK(cudaMemcpyAsync(result, status, sizeof(result),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(levels, spectrum, sizeof(levels),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+    ASSERT_TRUE(result[0].complete && result[1].complete);
+    EXPECT_NEAR(levels[1], 2 * M_PI * M_PI / 25, 1e-12);
+    EXPECT_NEAR(levels[3], 2 * M_PI * M_PI / 16, 1e-12);
 }
 
 struct DeviceGrids {

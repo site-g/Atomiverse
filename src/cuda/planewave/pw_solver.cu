@@ -29,6 +29,7 @@
 #include "atomiverse/cpu/planewave/internal/dispersion_term.h"
 #include "atomiverse/cpu/planewave/internal/nc_potential.h"
 #include "atomiverse/cpu/planewave/internal/pw_setup.h"
+#include "atomiverse/cpu/planewave/internal/pw_stress.h"
 #include "atomiverse/cpu/planewave/internal/pw_workspace.h"
 #include "atomiverse/cpu/planewave/internal/restricted_bands.h"
 #include "atomiverse/cpu/planewave/qe_units.h"
@@ -63,23 +64,23 @@ namespace {
 bool frozen_functional_admitted(bool spin, electronic::Smearing filling,
                                 cpu::xc::XCType type,
                                 const cpu::pw::internal::PWSetup& p,
-                                int multiplicity) noexcept {
+                                int multiplicity, int mp_order) noexcept {
     const long long mag = static_cast<long long>(multiplicity) - 1;
     const bool nonempty_fixed_spin =
         spin && filling == electronic::Smearing::none && mag >= 0
         && mag < p.ions.n_elec && (p.ions.n_elec + mag) % 2 == 0;
     const bool fermi_dirac = filling == electronic::Smearing::fermi_dirac;
-    // Restricted fixed/FD and collinear FD share one chemical potential;
-    // collinear fixed filling needs both channels populated. Collinear spin
-    // is admitted at Gamma only; restricted FD also on general meshes.
+    const bool mp1 = filling == electronic::Smearing::methfessel_paxton
+                     && cpu::pw::internal::qualifies_mp_tensor(type, mp_order)
+                     && (!spin || mag < p.ions.n_elec);
     return ((!spin && filling == electronic::Smearing::none) || fermi_dirac
-            || nonempty_fixed_spin)
+            || nonempty_fixed_spin || mp1)
            && (type == cpu::xc::XCType::LSDA
                || cpu::xc::has_pbe_correlation(type))
            && p.mesh.kg.kpoints.size() == p.mesh.gv_k.size()
            && ((p.mesh.gv_k.size() == 1
                 && p.mesh.gv_k[0].kvec.norm_squared() == 0)
-               || (!spin && fermi_dirac && p.mesh.gv_k.size() > 1));
+               || ((mp1 || (!spin && fermi_dirac)) && p.mesh.gv_k.size() > 1));
 }
 using Step = std::function<void(int)>;
 class PwStage final : public cuda::Component {
@@ -517,7 +518,7 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     solver.build_kpoints(prob.mesh, prob.ions.positions, prob.ions.vol_bohr,
                          ws.wfc);
     const bool frozen_slice = frozen_functional_admitted(
-        spin_polarized, smearing, xc, prob, multiplicity);
+        spin_polarized, smearing, xc, prob, multiplicity, mp_order);
     // The legacy device force path has no core-charge term; NLCC forces come
     // only from the closed-form slice. Strain-FD stress is energy based and
     // carries the core through every strained setup.
@@ -557,14 +558,17 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     AccReal e_band = 0;
     cpu::pw::internal::RestrictedBands bands(
         use_smear && !spin_polarized ? n_kpts : 0);
-    // Gamma Fermi-Dirac on the plain PW plan runs as one resident device
+    // Qualified smearing on the plain PW plan runs as one resident device
     // graph: Davidson, filling, density, mixing and the convergence test all
     // stay on the stream; the host reads one FermiState at the end.
     const int limit = budget < 0 ? max_iter : budget;
     const bool resident =
-        smearing == electronic::Smearing::fermi_dirac && n_kpts == 1
-        && prob.mesh.gv_k[0].kvec.norm_squared() == 0 && limit > 0
-        && this->criteria_.size() == 1
+        ((smearing == electronic::Smearing::fermi_dirac
+          && (frozen_slice
+              || (n_kpts == 1 && prob.mesh.gv_k[0].kvec.norm_squared() == 0)))
+         || (smearing == electronic::Smearing::methfessel_paxton
+             && frozen_slice))
+        && limit > 0 && this->criteria_.size() == 1
         && this->criteria_[0] == &loop_->criterion
         && this->plan_.components().size() == 5 && CUDART_VERSION >= 12040;
     auto publish_scf = [&](const internal::FermiState& final) {
@@ -591,7 +595,10 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         this->metrics_ = ConvergenceMetrics{};
         solver.enqueue_fermi(den, spin_polarized ? 2 : 1, n_elec, degauss_ha,
                              vol_bohr, prob.ions.ew_total, tol, limit,
-                             frozen ? frozen->scf_destination() : nullptr);
+                             frozen ? frozen->scf_destination() : nullptr,
+                             smearing
+                                 == electronic::Smearing::methfessel_paxton,
+                             prob.mesh.kg.weights);
         if (!frozen)
             publish_scf(solver.retrieve_fermi());
     } else if (spin_polarized && use_smear) {
@@ -879,9 +886,9 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         result_.n_elec_occ = n_elec;
 
     if (frozen) {
-        const auto status = frozen->finish(
-            den, solver, result_, forces_out, stress_out,
-            this->borrowed_backend_ ? &device : nullptr, bands.occupations());
+        const auto status =
+            frozen->finish(den, solver, result_, forces_out, stress_out,
+                           this->borrowed_backend_ ? &device : nullptr);
         if (resident)
             publish_scf(frozen->scf_result());
         if (status == internal::FrozenFinishResult::complete) {
@@ -953,9 +960,9 @@ PWResult& PW::evaluate_(const cpu::Frame& geometry,
         *stress_out = cached_stress_->sigma;
         return result_;
     }
+    validate_members();
     result_ = PWResult{};
     cached_stress_.reset();
-    validate_members();
     if (stress_out && !(geometry.box.volume() > 0))
         throw std::invalid_argument(
             "cuda::pw::PW::stress: non-positive cell volume");
@@ -977,7 +984,7 @@ PWResult& PW::evaluate_(const cpu::Frame& geometry,
     const bool keep_stress =
         forces_out && !stress_out && geometry.box.volume() > 0
         && frozen_functional_admitted(spin_polarized, smearing, xc, problem,
-                                      multiplicity);
+                                      multiplicity, mp_order);
     if (keep_stress)
         stress_out = &speculative;
     // Materialize the actual input system, never an empty scheduling Frame.
@@ -1036,9 +1043,9 @@ void PW::destroy_on(cuda::Context& ctx, cuda::Frame& frame) {
     this->destroy_borrowed_(ctx, frame);
 }
 int PW::run_nested_erased(cuda::Context& ctx, cuda::Frame& device, int budget) {
+    validate_members();
     result_ = PWResult{};
     cached_stress_.reset();
-    validate_members();
     if (!this->borrowed_backend_ || ctx.exec.backend != this->borrowed_backend_
         || this->borrowed_frame_ != &device)
         throw std::logic_error(

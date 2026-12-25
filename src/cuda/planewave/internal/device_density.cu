@@ -906,10 +906,13 @@ void DeviceDensity::mix_density(int iter, cufftDoubleComplex* output,
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 
-const double* DeviceDensity::reduce_device(double vol_bohr) {
+const double* DeviceDensity::reduce_device(double vol_bohr, bool input_energy) {
     pw_reduce_terms_kernel<<<kReduceBlocks, kBlock, 0, stream_>>>(
-        d_rho_G_, d_rho_G_old_, d_V_H_G_, d_V_xc_G_, d_V_loc_G_, ng0_,
-        d_partials_);
+        // The norm of the difference is invariant to exchanging the two
+        // arguments. Only the first is used for the Parseval contractions.
+        input_energy ? d_rho_G_old_ : d_rho_G_,
+        input_energy ? d_rho_G_ : d_rho_G_old_, d_V_H_G_, d_V_xc_G_, d_V_loc_G_,
+        ng0_, d_partials_);
     ATV_CUDA_CHECK(cudaGetLastError());
 
     FinalizeSpec spec{};
@@ -1372,8 +1375,7 @@ const double* DeviceDensity::reduce_spin_device(double vol_bohr) {
         d_partials_, 0.5 * vol_bohr, vol_bohr, d_hl);
     ATV_CUDA_CHECK(cudaGetLastError());
 
-    // scalars[4] already holds the joint unmixed spin norm from
-    // mix_spin(); keep it while reducing the energy channels.
+    // Leave scalars[4] to mix_spin(), which may follow this reduction.
 
     // Pack e_h / e_loc into the host-facing slots.
     ATV_CUDA_CHECK(cudaMemcpyAsync(d_scalars_ + 1, d_hl, sizeof(double),

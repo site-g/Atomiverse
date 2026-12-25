@@ -25,6 +25,7 @@ struct FrozenSpinDomainInput {
     const double* gradient[2][3]{};
     int count = 0;
     bool gga = false;
+    bool signed_mp1 = false;
 };
 struct FrozenSpinDomainStatus {
     double minimum[2]{}, max_abs_zeta = 0;
@@ -38,7 +39,7 @@ struct FixedSpinOccupations {
     int alpha = 0, beta = 0;
 };
 // Collinear spin request: fixed per-channel band counts, or (empty) one
-// Fermi–Dirac chemical potential shared by both channels.
+// chemical potential shared by both channels.
 struct CollinearSpin {
     std::optional<FixedSpinOccupations> fixed;
 };
@@ -71,9 +72,8 @@ struct FrozenCandidateView {
     std::optional<FixedSpinOccupations> fixed_spin;
     int live_bands = 0;
 };
-// Multi-k restricted FD uses the last SCF Ritz cache and global occupations.
-// Gamma (RKS fixed/FD, UKS fixed or FD with one shared chemical potential)
-// performs a fresh final band sweep with Hpsi certification.
+// Every admitted spin/k panel gets a fresh Hpsi-certified solve.
+// A global device filling feeds both the density and the derivative terms.
 // No profile knobs, diagnostic callbacks or SCF loop. The supported analytic
 // branch performs no orbital/density host readback; requested host-output
 // boundaries remain explicit. A finite unsupported XC domain delegates to the
@@ -96,8 +96,7 @@ class FrozenFunctionalWorkspace {
                               const cpu::pw::PWResult&,
                               std::vector<std::array<double, 3>>* host_force,
                               std::array<double, 6>* host_stress,
-                              cuda::Frame* parent,
-                              std::span<const AccReal> occupations);
+                              cuda::Frame* parent);
     // Finite unsupported domains use the inherited numerical epilogues with
     // the same accepted solve. Stage all completed legacy candidates first;
     // this method validates and commits them together, never another SCF.

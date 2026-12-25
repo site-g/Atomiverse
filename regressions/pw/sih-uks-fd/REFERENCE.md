@@ -170,12 +170,12 @@ six CPU and six CUDA records passed, including CUDA versus CPU and the
 separate SiH nonlocal force. The three `FrozenFunctionalVirial.FillFinalFd`
 units passed, including a 602-level spin-major comparison with CPU filling.
 
-The final sweep now copies each cuSOLVER spectrum into its own device slice
-before the next solve. One CUB block performs the `efermig` bisection and
+That revision copied each cuSOLVER spectrum into its own device slice
+before the next solve. One CUB block performed the `efermig` bisection and
 the `wgauss`/`w1gauss` sums described above. A batched inverse Z2Z transform
-per spin implements the full-complex `sum_band` density using those device
+per spin implemented the full-complex `sum_band` density using those device
 occupations. Only the final fill status, population, entropy and chemical
-potential are retrieved from that reduction, through pinned storage.
+potential were retrieved from that reduction, through pinned storage.
 
 The earlier residency failure involved host reads of the spectrum and
 residuals. On CUDA 12.4 or later the plain Γ FD graph can now pass the SCF

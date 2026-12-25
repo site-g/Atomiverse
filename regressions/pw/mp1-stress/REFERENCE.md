@@ -71,6 +71,28 @@ wrong-length rows. In the JSON output `qe` and `serial` refer to the live
 pin and CPU combined result respectively. CUDA controls also compare with
 `cuda_combined`. Rotation applies to each reference before comparison.
 
+## CUDA sweep and filling
+
+The plain CUDA 12.4+ graph keeps the spin-major Davidson spectra and
+per-k Ritz panels on the device. As in QE 7.6 `PW/src/efermig.f90`, the
+first root uses Gaussian bisection. For x = (ε − μ)/σ and
+g = exp(−x²)/√π, `Modules/wgauss.f90` and `Modules/w1gauss.f90` give
+
+- f = erfc(x)/2 − x g/2
+- −TS = −σ Σ w (1/2 − x²) g/2
+
+Here w includes the k weight and spin degeneracy. The device minimizes
+the squared error in Σ w f with the CPU backtracking rule and retries
+signed bisection if needed. Every trial takes one linear scan of the
+spectrum in CPU order. A count residual at most 1e-10 accepts a plateau.
+The final solve uses the accepted potential, certifies the worst residual
+per spin across k and stores w f with the corresponding coefficient panel.
+Batched inverse FFTs accumulate Σ w f |ψ|² / Ω using the full complex
+basis. This costs O(Nbands Ngrid log Ngrid) per panel. The kinetic and
+projector contractions use these same signed weights once. Stationarity
+at fixed electron count cancels the occupation and entropy derivatives.
+The SCF free energy survives the auxiliary solve.
+
 ## CPU replay with analytic dispatch checked
 
 All 20 combined evaluations and eight controls passed against fresh QE 7.6

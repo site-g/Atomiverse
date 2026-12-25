@@ -22,6 +22,7 @@ struct Input {
     std::vector<double> rho[2];
     std::vector<double> gradient[2][3];
     bool gga = true;
+    bool signed_mp1 = false;
     Input() {
         rho[0].assign(nr, .2);
         rho[1].assign(nr, .1);
@@ -74,6 +75,7 @@ d::FrozenSpinDomainStatus classify(Input input, bool invalid_shape = false) {
     d::FrozenSpinDomainInput view{};
     view.count = nr;
     view.gga = input.gga;
+    view.signed_mp1 = input.signed_mp1;
     for (int s = 0; s < 2; ++s) {
         view.rho[s] = resources.upload(input.rho[s]);
         for (int a = 0; a < 3; ++a)
@@ -173,6 +175,24 @@ TEST(FrozenFunctionalVirial, ClassifyFrozenSpinDomainFlagsNegativeSpinDensity) {
     EXPECT_EQ(r.finite, 1u);
     EXPECT_NE(r.violations & 1u, 0u);
     EXPECT_DOUBLE_EQ(r.minimum[1], -.01);
+}
+
+TEST(FrozenFunctionalVirial,
+     ClassifyFrozenSpinDomainAdmitsSignedMpAwayFromGgaKink) {
+    Input input;
+    input.rho[1].back() = -.01;
+    input.signed_mp1 = true;
+    EXPECT_EQ(classify(input).violations, 0u);
+    input.rho[1].back() = 0.;
+    EXPECT_NE(classify(input).violations, 0u);
+    input.rho[1].back() = -.01;
+    input.gga = false;
+    const auto status = classify(input);
+    EXPECT_EQ(status.violations, 0u);
+    EXPECT_EQ(status.finite, 1u);
+    EXPECT_DOUBLE_EQ(status.minimum[1], -.01);
+    input.rho[1].back() = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_EQ(classify(input).finite, 0u);
 }
 
 TEST(FrozenFunctionalVirial, ClassifyFrozenSpinDomainFlagsDensityBelowCutoff) {

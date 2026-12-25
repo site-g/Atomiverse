@@ -518,7 +518,7 @@ TEST(XcFrozenVirial, EvaluateSpinFrozenVirialMatchesAffineEnergyDerivative) {
         const auto* k = gpu.upload(g.k);
         const auto* l = gpu.upload(g.l);
         const auto* alpha = gpu.upload(device_rho[0]);
-        const auto* beta = gpu.upload(device_rho[1]);
+        auto* beta = gpu.upload(device_rho[1]);
         std::array<double*, 3> G;
         for (auto& v : G)
             v = gpu.alloc<double>(g.count());
@@ -657,6 +657,27 @@ TEST(XcFrozenVirial, EvaluateSpinFrozenVirialMatchesAffineEnergyDerivative) {
             for (int b = 0; b < 3; ++b)
                 close(rotated.virial_ha[3 * a + b], target(a, b),
                       "rotation W9");
+        if (type != ATV::cpu::xc::XCType::PW86PBE) {
+            // Exercise the MP1 spin endpoints with the same Fourier modes.
+            // Lower the minority mean enough to cross zero on the mesh.
+            auto signed_rho = rho;
+            for (int i = 0; i < g.count(); ++i)
+                if (!g.h[i] && !g.k[i] && !g.l[i]) {
+                    signed_rho[1][i] = .001;
+                    device_rho[1][i].x = .001;
+                }
+            ATV_CUDA_CHECK(
+                cudaMemcpyAsync(beta, device_rho[1].data(),
+                                g.count() * sizeof(cufftDoubleComplex),
+                                cudaMemcpyHostToDevice, gpu.stream));
+            const auto endpoint = run(type, identity());
+            const auto expected = cpu_tensor(type, g, signed_rho, volume);
+            EXPECT_NEAR(endpoint.energy_ha, expected[0],
+                        1e-9 * std::abs(expected[0]));
+            for (int j = 0; j < 6; ++j)
+                EXPECT_NEAR(endpoint.virial_ha[3 * a[j] + b[j]],
+                            expected[j + 1], 1e-9 * std::abs(expected[j + 1]));
+        }
         std::printf(
             "PASS CUDA_PW_SPIN_XC model=%d E_Ha=%.17g "
             "CPU_tensor_error_Ha=%.17g independent_9FD_Ha=%.17g "

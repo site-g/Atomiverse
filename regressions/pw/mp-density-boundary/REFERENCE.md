@@ -110,6 +110,7 @@ max(ρ_σ, 0). The XC stress follows from the same point partials:
 σ_xc = δ_ij Σ dV (a v_a + b v_b − E) / Ω. At Γ the closed-form stress tensor
 admits MP1 for collinear LSDA (`qualifies_mp_tensor`): MP occupations are
 stationary at fixed width, so no entropy virial enters.
-On CUDA the frozen-functional tensor does not admit MP, so `stress()` uses
-the device one-SCF strain-FD path (step 2e-3, signed spin densities through
-the same point law); it meets the same limits.
+The archived CUDA measurements used the one-SCF strain-FD path (step
+2e-3). The analytic MP1 replay evaluates the signed VWN5 point law on
+the orbital spin densities and contracts the raw densities with their
+potentials. Nonfinite fields still invalidate the entire candidate.

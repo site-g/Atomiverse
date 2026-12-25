@@ -214,7 +214,9 @@ class DeviceDensity {
     ///
     /// @param iter Zero-based SCF iteration index (selects the ring slot).
     void mix(int iter, const int* step = nullptr);
-    const double* reduce_device(double vol_bohr);
+    // Between collect() and mix(), input_energy contracts the density
+    // that formed the Hamiltonian and measures the unmixed residual.
+    const double* reduce_device(double vol_bohr, bool input_energy = false);
     const double* reduce_spin_device(double vol_bohr);
 
     /// @brief Device reductions producing every per-iteration scalar.
