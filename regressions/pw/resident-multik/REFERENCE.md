@@ -6,8 +6,9 @@ The eight input decks use Quantum ESPRESSO 7.6, PBE and the two GTH files in
 The JSON lines retain the input hashes and numbered QE output lines.
 The fixed Si₂ primitive cell and skew H₃ geometry give positive printed gaps.
 The FD geometries retain the partially occupied levels of the MP1 cases.
-The native SCF residual threshold is 1e-11 on both backends, giving a
-1e-12 Ha band certificate for the small shear and force components.
+The native SCF residual threshold on both backends is 1e-11 for fixed
+filling and 1e-12 for FD, giving a 1e-12 or
+1e-13 Ha band certificate for the small shear and force components.
 Both codes use 40³ for Si and 72³ for H. QE includes empty bands for gap
 diagnosis. The native fixed solve needs only four restricted bands or two
 bands per spin with populations (2, 1).

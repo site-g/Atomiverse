@@ -772,6 +772,12 @@ Complete-method solves stay outside unit tests: archived cases go to
   consumer. Nested PW still downloads geometry and waits for results before
   returning to its parent. All 20 MP1 Γ and eight-point cases pass QE and FP64 CPU
   comparisons. Custom plans, other smearings and GPW remain separate.
+- [x] `pw-resident-multik-scf` — [PBE fixed and FD panels](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/resident-multik/REFERENCE.md)
+  on explicit 2×2×2 Si₂ RKS and populated H₃ UKS meshes pass QE 7.6 and
+  FP64 CPU energy, force and stress checks. The plain CUDA graph rebuilds
+  the accepted Hartree and XC potentials before the final band sweep.
+  The spin potential buffer is reused in stream order. Custom stages and
+  separate bands/DOS requests are outside this evidence.
 - [ ] `large-engine-extensions`: PAW/USPP/GAPW, noncollinear/SOC and multi-GPU,
   each as a separately designed and independently validated capability.
 
@@ -1056,8 +1062,8 @@ fixed-H optimizers remain internal numerical kernels. Keep
 
 | Capability | CPU | CUDA | Notes |
 | ---------- | :-: | :--: | ----- |
-| Periodic analytic forces | ✓ | ◐ | [pw/rks][pw-rks], [gpw/rks][gpw-rks], [gpw/uks][gpw-uks]; CUDA PW frozen analytic forces at Γ (fixed/FD RKS and UKS), qualified MP1 Γ and 2³ meshes, and multi-k restricted Fermi–Dirac meshes ([pw/nc-upf-v1](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/nc-upf-v1/REFERENCE.md) 2³); quantity limits in §4 |
-| Periodic cell stress | ◐ | ◐ | PW has scoped closed-form CPU semilocal fixed/FD/Gaussian and CUDA Γ fixed/FD LSDA/PBE-family tensors plus CUDA multi-k restricted Fermi–Dirac and CPU/CUDA Γ and 2³ MP1 LSDA/PBE-family tensors (§4); other PW domains retain numerical paths. GPW public stress remains fixed-P orthorhombic diagonal strain FD; CUDA GPW uses host assembly |
+| Periodic analytic forces | ✓ | ◐ | [pw/rks][pw-rks], [gpw/rks][gpw-rks], [gpw/uks][gpw-uks]; CUDA PW frozen analytic forces at Γ (fixed/FD RKS and UKS), qualified MP1 Γ and 2³ meshes, PBE 2³ fixed/FD RKS and populated UKS (§4), and multi-k restricted Fermi–Dirac meshes ([pw/nc-upf-v1](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/nc-upf-v1/REFERENCE.md) 2³); quantity limits in §4 |
+| Periodic cell stress | ◐ | ◐ | PW has scoped closed-form CPU semilocal fixed/FD/Gaussian and CUDA Γ fixed/FD LSDA/PBE-family tensors plus CUDA 2³ fixed/FD PBE RKS and populated UKS, multi-k restricted Fermi–Dirac and CPU/CUDA Γ and 2³ MP1 LSDA/PBE-family tensors (§4); other PW domains retain numerical paths. GPW public stress remains fixed-P orthorhombic diagonal strain FD; CUDA GPW uses host assembly |
 | DFPT | ✓ | ○ | [response/dfpt][dfpt], PW only |
 | FD phonons / ω(q) | ✓ | ○ | [response/phonons][phonons]: classical SW supercell/dispersion pins; isolated GPW Si₂ energy/full forces, stationary geometry and stretch pinned to actual CP2K 2026.2 outputs, with five unprojected near-zero modes |
 | Berry polarization | ✓ | ○ | [pw/berry-phase][pw-berry], [gpw/berry-phase][gpw-berry]; spin |

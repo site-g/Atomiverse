@@ -502,6 +502,16 @@ cuda = "implemented"
 reason = "CPU and CUDA public-method acceptance use the same inputs and original periodic tolerances."
 
 [[capabilities]]
+id = "dft.pw.resident-multik"
+chapter = "dft.md"
+label = "PW fixed and Fermi–Dirac occupations on full k meshes"
+scope = "PBE Si2 RKS and H3 UKS on 2×2×2 meshes, including all force and stress components."
+rows = []
+cpu = "implemented"
+cuda = "implemented"
+reason = "Public Evaluate against QE 7.6 and FP64 CPU in regressions/pw/resident-multik. No live benchmark row."
+
+[[capabilities]]
 id = "dft.gpw.periodic"
 chapter = "dft.md"
 label = "GPW periodic energy, full forces and diagonal stress"
