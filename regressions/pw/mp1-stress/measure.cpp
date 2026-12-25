@@ -98,7 +98,11 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     const bool spin = id.starts_with("h3-uks-");
     const int mesh = id.ends_with("-full") ? 2 : 1;
     const auto start = id.find('-', id.find('-') + 1) + 1;
-    const auto model = models.at(id.substr(start, id.rfind('-') - start));
+    const bool fixed = id.find("-fixed-") != std::string::npos;
+    const bool fd = id.find("-fd-") != std::string::npos;
+    const auto model = fixed || fd
+                           ? Model::PBE
+                           : models.at(id.substr(start, id.rfind('-') - start));
     cpu::Frame frame(spin ? 3 : 2);
     Mat3 cell{};
     cell(0, 0) = spin ? 4.2 : 6;
@@ -109,6 +113,10 @@ void measure(const std::string& id, const std::string& mode, int rank) {
         cell(0, 2) = .2;
         cell(1, 2) = .1;
     }
+    if (fixed && !spin)
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                cell(i, j) = i == j ? 0. : 2.715;
     const int shift = mode == "rotate" ? 1 : 0;
     Mat3 rotated{};
     for (int row = 0; row < 3; ++row)
@@ -118,8 +126,12 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     constexpr double hydrogen[][3] = {
         {1.2, 1.1, 1}, {2.1, 1.6, 1.3}, {1.6, 2.25, 1.8}};
     constexpr double silicon[][3] = {{2, 2, 2}, {3.8, 3.2, 3}};
+    constexpr double fixed_h[] = {1.6, 2.65, 2.1},
+                     fixed_si[] = {3.38, 3.32, 3.36};
     for (int atom = 0; atom < frame.nlocal(); ++atom) {
         const auto* position = spin ? hydrogen[atom] : silicon[atom];
+        if (fixed && atom == frame.nlocal() - 1)
+            position = spin ? fixed_h : fixed_si;
         frame.span(kAtom_atomic_number)[atom] = spin ? 1 : 14;
         frame.span(kAtom_tag)[atom] = atom + 1;
         frame.span(kAtom_mass)[atom] = spin ? 1.008 : 28.0855;
@@ -133,7 +145,13 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     Method method{{potential}, spin ? 6. : 12., mesh, model};
     method.spin_polarized = spin;
     method.multiplicity = spin ? 2 : 1;
-    method.smearing = electronic::Smearing::methfessel_paxton;
+    if (fixed || fd) {
+        const int n = spin ? 72 : 40;
+        method.fft_grid = {n, n, n};
+    }
+    method.smearing = fixed ? electronic::Smearing::none
+                      : fd  ? electronic::Smearing::fermi_dirac
+                            : electronic::Smearing::methfessel_paxton;
     method.degauss = spin ? (id == "h3-uks-pbesol-gamma" ? .03 : .04) : .02;
     method.extra_bands = spin ? 3 : 2;
     method.max_iter = spin ? 250 : 200;
@@ -151,7 +169,22 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     } else
 #endif
     {
-        if (mode == "stress" || mode == "mpi") {
+        if (mode == "repeat") {
+            const auto initial = method.run(frame);
+            auto& x = frame.span(kAtom_x)[1];
+            const double original = x;
+            x += .1;
+            const auto displaced = method.run(frame);
+            x = original;
+            const auto restored = method.forces(frame);
+            stress = method.stress(frame);
+            if (!initial.converged || !displaced.converged
+                || !restored.converged
+                || !(std::abs(initial.energy_ha - displaced.energy_ha) > 1e-6)
+                || !(std::abs(initial.energy_ha - restored.energy_ha) <= 1e-9)
+                || stress != method.stress(frame))
+                throw std::runtime_error("stale or inconsistent PW result");
+        } else if (mode == "stress" || mode == "mpi") {
             if (mode == "mpi" && !method.forces(frame).converged)
                 throw std::runtime_error("force SCF failed");
             stress = method.stress(frame);
@@ -195,7 +228,8 @@ int main(int argc, char** argv) {
     if (argc != 3)
         return 2;
     const std::string mode = argv[2];
-    if (mode != "combined" && mode != "rotate" && mode != "stress"
+    if (mode != "repeat" && mode != "combined" && mode != "rotate"
+        && mode != "stress"
 #ifndef COMPARE_CUDA
         && mode != "fd" && mode != "shells"
 #ifdef ATV_HAS_MPI
