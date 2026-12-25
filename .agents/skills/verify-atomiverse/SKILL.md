@@ -12,61 +12,99 @@ share a checkout with separate output and build paths. No server is involved.
 
 ## Launch
 
-Start at the clean worktree root. The offline builder runs on testbox.
-Success ends with three linked executables in the remote build directory.
+Start at the clean verification worktree root in Bash with CMake, Ninja,
+a C++20 compiler, OpenBLAS, jq and the shared offline dependencies.
+Run the CPU blocks in order in one shell. The build log stays in scratch.
+A successful launch links all three clients.
 
 ```bash
 set -euo pipefail
 skill="$PWD/.agents/skills/verify-atomiverse"
-base="$PWD/../.tack-autodev-evidence/atomiverse-approved-decisions/verifier"
-mkdir -p "$base"
-out=$(mktemp -d "$base/run-XXXXXXXX")
-build="/tmp/autodev-atv/${out##*/}-cpu"
-slot=(tack autodev slot --cluster testbox --cpus 8 --memory-gib 32 --)
-deps=/mdata/lijichen/tack-runs/atv-deps-next
+base=/mdata/lijichen/molcrafts/atv-wt/.tack-autodev-evidence/atomiverse-approved-decisions/verifier
+mkdir -p "$base" /tmp/tack-work/atomiverse-approved-decisions/verifier
+build=$(mktemp -d /tmp/tack-work/atomiverse-approved-decisions/verifier/cpu-XXXXXXXX)
+deps=/mdata/lijichen/molcrafts/Atomiverse/.tack/deps
 flags=(-DATV_BUILD_MINIMIZER=ON -DATV_BUILD_MD=OFF -DATV_BUILD_MC=OFF
        -DATV_BUILD_VIB=OFF -DATV_BUILD_PATH=OFF -DATV_BUILD_SEMIEMPIRICAL=OFF
        -DCMAKE_PROJECT_Atomiverse_INCLUDE="$skill/clients.cmake")
 targets="verify_fire verify_fr verify_fixed"
-git rev-parse HEAD > "$out/commit"
-printf '%s\n' "$build" > "$out/build-path"
-"${slot[@]}" env CTEST_J=64 "$deps/build.sh" "$PWD" "$build" "$targets" '' \
-  -DATV_BUILD_CUDA=OFF "${flags[@]}" 2>&1 | tee "$out/build.log"
+TMPDIR="$build" CCACHE_DIR="$build/ccache" CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
+  "$deps/build.sh" "$PWD" "$build" "$targets" '' -DATV_BUILD_CUDA=OFF "${flags[@]}" > "$build/build.log" 2>&1 || { tail -40 "$build/build.log"; exit 1; }
+test -x "$build/verify_fire"
 ```
 
 ## Doctor
 
-Check the actual executable's dynamic dependencies without running a simulation.
-For a different client use its target name in place of verify_fire.
+Check the linked client without starting a simulation. For a different
+feature use the target in the [map](features/README.md).
 
 ```bash
-"${slot[@]}" env LD_LIBRARY_PATH="$deps/rust/lib" ldd "$build/verify_fire" | tee "$out/doctor.log"
-if grep -q 'not found' "$out/doctor.log"; then exit 1; fi
+export LD_LIBRARY_PATH="$deps/rust/lib:${LD_LIBRARY_PATH:-}"
+ldd "$build/verify_fire" | tee "$build/doctor.log"
+if grep -q 'not found' "$build/doctor.log"; then exit 1; fi
 ```
 
 ## Drive
 
-CPU uses `ATV::cpu::minimizer::Minimize::run`. Keep pipefail enabled so
-a later failed assertion cannot be hidden by earlier output.
+The CPU replay calls `ATV::cpu::minimizer::Minimize::run`. Keep pipefail
+enabled. A printed energy alone cannot establish that later checks passed.
 
 ```bash
-"${slot[@]}" env LD_LIBRARY_PATH="$deps/rust/lib" OMP_NUM_THREADS=2 "$build/verify_fire" 2>&1 | tee "$out/fire.log"
-grep -F 'budget=4 moves=2 E=0.390625 reason=force_converged' "$out/fire.log"
+OMP_NUM_THREADS=2 "$build/verify_fire" 2>&1 | tee "$build/fire.log"
+grep -Fx 'cap=0 budget=4 moves=2 E=0.390625 reason=force_converged' "$build/fire.log"
 ```
 
-For a separately authorized CUDA verification, use the same Launch variables
-and immutable checkout. Build on testbox and place the archive in a shared
-run directory. The CUDA clients call `ATV::cuda::minimizer::Minimize::run`.
+For CUDA use the [GPU instructions](#helpers) below. The same replay calls
+`ATV::cuda::minimizer::Minimize::run` when built with FIRE_CUDA.
+
+## Evidence
+
+Record the revision, invocation, dependency check and complete client
+output. Resolve input.json and REFERENCE.md from the recorded case at that
+revision. For another feature substitute its target, case and log.
 
 ```bash
-gpu=${build%-cpu}-cuda
-"${slot[@]}" env CTEST_J=64 "$deps/cuda_build.sh" "$PWD" "$gpu" "$out/clients.tar" \
+evidence="$base/${build##*/}.jsonl"
+jq -cn --arg commit "$(git rev-parse HEAD)" --rawfile doctor "$build/doctor.log" \
+  --rawfile output "$build/fire.log" --arg command "OMP_NUM_THREADS=2 $build/verify_fire" \
+  '{commit:$commit,backend:"cpu",case:"regressions/minimizer/fire-quadratic",
+    command:$command,doctor:$doctor,output:$output}' > "$evidence"
+```
+
+## Cleanup
+
+Remove only this run's temporary build and check the retained record.
+
+```bash
+[[ $build == /tmp/tack-work/atomiverse-approved-decisions/verifier/cpu-???????? ]]
+rm -rf -- "$build"
+jq -e '.output | length > 0' "$evidence"
+printf '%s\n' "$evidence"
+```
+
+## Helpers
+
+Launch invokes the shared executable build.sh.
+[clients.cmake](clients.cmake) adds standalone clients through CMake's
+project include hook without registering tests. For unit checks see
+[atomiverse-test](../atomiverse-test/SKILL.md). For Python see
+`python/tests/test_minimizer.py` and `Minimize.run(frame, 1)`.
+
+For an authorized GPU item keep its checkout unchanged. Use the Launch
+variables in the testbox build command, with the skill available at
+`$skill`. Stage the archive under the main checkout's shared scratch.
+
+```bash
+gpu="${build/cpu-/cuda-}"
+stage="/mdata/lijichen/molcrafts/Atomiverse/.tack/tmp/verifier/${gpu##*/}"
+mkdir -p "$stage"
+"$deps/cuda_build.sh" "$PWD" "$gpu" "$stage/clients.tar" \
   "$targets" -DATV_CUDA_PREC_MODE=double "${flags[@]}"
-printf '%s\n' "$gpu" > "$out/gpu-path"
+printf '%s\n' "$gpu" > "$stage/gpu-path"
 ```
 
-Mount that output directory at /job and the dependency directory at /deps
-in the GPU job. Run this inside the job from its results directory.
+Mount the stage directory at /job and the dependency directory at /deps
+read-only. Include this block in the item's single GPU job.
 
 ```bash
 set -euo pipefail
@@ -76,49 +114,19 @@ export LD_LIBRARY_PATH=/deps/rust/lib:${LD_LIBRARY_PATH:-}
 nvidia-smi -L
 ldd "$gpu/verify_fire"
 "$gpu/verify_fire" 2>&1 | tee fire-cuda.log
-grep -F 'budget=4 moves=2 E=0.390625 reason=force_converged' fire-cuda.log
+grep -Fx 'cap=0 budget=4 moves=2 E=0.390625 reason=force_converged' fire-cuda.log
 ```
 
-## Evidence
+Keep the job ID, GPU model, precision and results with the CPU evidence.
+Check FP64 energies, forces and virials componentwise at 1e-9 relative,
+with exact zeros. Resident control also needs a device loop review and
+checks of custom criteria, rollback and the first stop index.
 
-Keep the commit, commands, case input, oracle, build and doctor logs and
-complete client output together. For FIRE run the following on the launch host.
+After the job exits and evidence is saved, clean up on testbox.
 
 ```bash
-cp regressions/minimizer/fire-quadratic/{input.json,REFERENCE.md,replay.cpp} "$out/"
-cp "$skill/SKILL.md" "$out/commands.md"
-printf '%s\n' "$out"
+[[ $gpu == /tmp/tack-work/atomiverse-approved-decisions/verifier/cuda-???????? ]]
+rm -rf -- "$gpu"
+rm -- "$stage/clients.tar" "$stage/gpu-path"
+rmdir "$stage"
 ```
-
-For GPU runs retain the job ID, GPU model, precision and staged logs alongside
-the CPU evidence. Check FP64 energy and every force and virial component
-against CPU at 1e-9 relative with exact zeros where applicable. A CPU smoke
-run proves only that path. Resident control also requires inspecting the
-device loop and checking custom criteria, rollback and the first stop index.
-
-## Cleanup
-
-After the CPU run, remove only this session's remote build. For other cases
-check the corresponding log. Leave the evidence directory intact.
-
-```bash
-[[ $build == /tmp/autodev-atv/run-????????-cpu ]]
-"${slot[@]}" rm -rf -- "$build"
-test -s "$out/fire.log"
-```
-
-After a CUDA job exits, run on the launch host only if that build was created.
-
-```bash
-[[ $gpu == /tmp/autodev-atv/run-????????-cuda ]]
-"${slot[@]}" rm -rf -- "$gpu"
-rm -- "$out/clients.tar"
-```
-
-## Helpers
-
-Launch invokes the supplied executable build.sh and Drive uses cuda_build.sh.
-[clients.cmake](clients.cmake) adds opt-in standalone clients through CMake's
-project include hook. It creates no CTest registrations. For unit checks see
-[atomiverse-test](../atomiverse-test/SKILL.md). For Python surface coverage
-see `python/tests/test_minimizer.py` and its public `Minimize.run(frame, 1)`.

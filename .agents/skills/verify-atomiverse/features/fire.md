@@ -1,6 +1,6 @@
 # FIRE early termination
 
-[CPU and CUDA state](../../../../docs/roadmap/optimization.md) · FIRE row.
+[CPU and CUDA state](../../../../docs/roadmap/optimization.md) · `optimization/fire`.
 [Replay and oracle](../../../../regressions/minimizer/fire-quadratic/REFERENCE.md)
 
 Both clients set FIRE and BondHarmonic on Minimize, register ForceConverged

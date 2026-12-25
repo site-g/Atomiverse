@@ -3,15 +3,17 @@
 These three checks exercise the public surface involved in
 `cuda-minimizer-resident-control`. Read CPU and CUDA state from the linked
 rows in [Optimization](../../../../docs/roadmap/optimization.md).
-[The capability catalogue](../../../../benchmarks/roadmap.toml) has no
-minimizer IDs at this revision. Use its cpu and cuda fields when matching
-entries appear. Keep algorithm availability separate from device residency.
+Use `molci roadmap find FIRE`, `molci roadmap find Fletcher` or
+`molci roadmap find "Fixed Cartesian atoms"` for machine-readable status.
+[benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml) tracks
+benchmark coverage separately from these three method rows.
+Keep algorithm availability separate from device residency.
 
 | Feature | Roadmap row | Standalone target |
 | --- | --- | --- |
-| [FIRE](fire.md) | FIRE | verify_fire |
-| [Fletcher–Reeves](fr.md) | Fletcher–Reeves CG | verify_fr |
-| [Frozen atoms](fixed.md) | Fixed Cartesian atoms | verify_fixed |
+| [FIRE](fire.md) | `optimization/fire` | verify_fire |
+| [Fletcher–Reeves](fr.md) | `optimization/fletcher-reeves-cg` | verify_fr |
+| [Frozen atoms](fixed.md) | `optimization/fixed-cartesian-atoms` | verify_fixed |
 
 Use the [Launch and Doctor instructions](../SKILL.md) first. CUDA commands
 assume the unpacked job environment. All cases use metal units and FP64.
