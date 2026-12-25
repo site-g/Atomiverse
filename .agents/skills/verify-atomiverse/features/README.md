@@ -1,4 +1,6 @@
-# Minimizer control
+# Feature map
+
+## Minimizer control
 
 These three checks exercise the public surface involved in
 `cuda-minimizer-resident-control`. Read CPU and CUDA state from the linked
@@ -17,3 +19,57 @@ Keep algorithm availability separate from device residency.
 
 Use the [Launch and Doctor instructions](../SKILL.md) first. CUDA commands
 assume the unpacked job environment. All cases use metal units and FP64.
+
+## ESP fitting and weighted CHARMM
+
+Use the product checkout for the paths below. The links point to the sibling
+`decisions` worktree because the verification checkout predates these cases.
+Read both backend fields in the linked table at the revision under review.
+The verification records cover CPU and RTX 5090 at the indicated feature heads.
+
+| Feature | CPU and CUDA state in [benchmarks/roadmap.toml](../../../../../decisions/benchmarks/roadmap.toml) | Verification evidence |
+| --- | --- | --- |
+| esp-fit | [mk](../../../../../decisions/benchmarks/roadmap.toml#L745-L752) and [chelpg](../../../../../decisions/benchmarks/roadmap.toml#L755-L762) | [PySCF water replay](../../../../../decisions/regressions/scf/properties/REFERENCE.md#water-esp-replay-with-pyscf-2151) · `esp-fit/verify-a328774b98.jsonl` |
+| charmm-weighted-14 | [forcefield.charmm-weighted-14](../../../../../decisions/benchmarks/roadmap.toml#L34-L41) | [LAMMPS replay](../../../../../decisions/regressions/forcefield/charmm-weighted-14/REFERENCE.md#weighted-replay) · `charmm-weighted-14/verify-fe234d060/evidence.jsonl` |
+
+Resolve run records under `.tack-autodev-evidence/atomiverse-approved-decisions/`
+beside the two worktrees. Use the case-specific build instructions below.
+The skill's `clients.cmake` and Launch flags are for minimizers only.
+
+### Water ESP charges
+
+Build `regressions/scf/properties/h2o_esp.cpp` with HF enabled and link
+`atomiverse`. Follow the replay instructions for `ATV_ESP_REPLAY` on both
+observe translation units. Compile the CUDA client as CUDA C++20 for
+architecture 80. Run `esp_replay` from the properties directory so it can
+read the records. Require exit zero. The FP64 CUDA client also runs CPU.
+Mixed and single verification covered unit tests only.
+
+For `MKCharges` and `ChelpgCharges`, call `fit_potential` on both PySCF
+2.15.1 records. Only the tight record drives molecular `fit`. CPU takes
+RHF outputs and CUDA takes the RHF method. Match the exported probe
+coordinates before comparing potentials. The 1e-12 Hartree/e floor on
+1e-9 relative error applies only to molecular residuals and molecular
+CPU/CUDA potential and residual comparisons. Keep the supplied checks
+unchanged. See the verification record's `matched` and `cpu` commands
+for the probe comparison and charge perturbation control.
+
+### Weighted CHARMM 1–4
+
+Use the linked case's CMake block for `replay` and `control`. Run both
+Evaluate and MD at step zero with `DihedralCharmm(K, n, delta, w, rows)`
+and zero ordinary special-bond scales. Check duplicate rejection and the
+zero-weight overload. For Python see `test_weighted_charmm` in
+`python/tests/test_cuda_md_bonded.py`.
+
+Filter replay output to JSON case lines before running `compare.py` with
+CPU first and CUDA second. The `mutate` control must fail on unit energy.
+Retain the full-deck comparison in every mode. In mixed and single the
+ordinary dimer differs even at zero weight. Run `--isolated` on both
+replays and the comparator separately to check the weighted endpoints.
+
+For LAMMPS timing in the GPU container, use `/opt/atv-venv/bin/python`
+with `/oracle/lib/python3.12/site-packages` on `PYTHONPATH` and
+`/oracle/lib` first on `LD_LIBRARY_PATH`. Check that `lammps.lammps()`
+starts and reports 20250722 before timing. The mounted interpreter failed
+to launch. See `commands` beside the CHARMM evidence for the working retry.
