@@ -1,0 +1,3 @@
+interface:
+  display_name: "Verify Atomiverse"
+  short_description: "Check Atomiverse minimizer results against archived oracles"
