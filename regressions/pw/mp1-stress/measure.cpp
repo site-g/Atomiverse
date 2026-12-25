@@ -155,7 +155,7 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     method.degauss = spin ? (id == "h3-uks-pbesol-gamma" ? .03 : .04) : .02;
     method.extra_bands = spin ? 3 : 2;
     method.max_iter = spin ? 250 : 200;
-    method.tol = 1e-9;
+    method.tol = fixed || fd ? 1e-11 : 1e-9;
     method.mix_beta = spin ? .35 : .2;
     std::array<double, 6> stress{};
 #ifndef COMPARE_CUDA

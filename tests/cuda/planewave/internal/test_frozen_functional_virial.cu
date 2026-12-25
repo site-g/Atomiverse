@@ -145,6 +145,21 @@ TEST(FrozenFunctionalVirial, ClassifyFrozenSpinDomainAcceptsInteriorDensity) {
     EXPECT_EQ(r.violations, 0u);
 }
 
+TEST(FrozenFunctionalVirial,
+     ClassifyFrozenSpinDomainAcceptsNearlyEqualGradients) {
+    Input interior;
+    for (int sign : {-1, 1}) {
+        for (int spin = 0; spin < 2; ++spin)
+            for (int d = 1; d < 3; ++d)
+                interior.gradient[spin][d][0] = 0.;
+        interior.gradient[0][0][0] = .7215400323407826;
+        interior.gradient[1][0][0] = sign * .7215400323407827;
+        const auto result = classify(interior);
+        EXPECT_EQ(result.finite, 1u);
+        EXPECT_EQ(result.violations, 0u);
+    }
+}
+
 // A literal PSD orbital density |0.1*sin(2*pi*x)|^2 has legitimate nodes.
 // The classifier rejects its regulated domain; this does not qualify that
 // domain's point derivative or numerical strain law.

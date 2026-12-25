@@ -177,17 +177,17 @@ __global__ void spin_domain_kernel(FrozenSpinDomainInput input,
                     g[s][d] = input.gradient[s][d][i];
                     valid &= isfinite(g[s][d]);
                 }
-            const double aa =
-                g[0][0] * g[0][0] + g[0][1] * g[0][1] + g[0][2] * g[0][2];
-            const double bb =
-                g[1][0] * g[1][0] + g[1][1] * g[1][1] + g[1][2] * g[1][2];
-            const double ab =
-                g[0][0] * g[1][0] + g[0][1] * g[1][1] + g[0][2] * g[1][2];
-            const double average = .5 * (aa + bb), sigma = aa + 2 * ab + bb;
-            valid &= isfinite(aa) && isfinite(bb) && isfinite(ab)
-                     && isfinite(average) && isfinite(sigma);
-            if (ab < -average || ab > average || sigma < 0)
-                flags |= 8u;
+            // |a.b| <= (|a|²+|b|²)/2 is automatic for real gradients.
+            // Form both squared norms directly: subtracting the rounded
+            // invariants spuriously rejects nearly unpolarized densities.
+            double sum2 = 0, difference2 = 0;
+            for (int d = 0; d < 3; ++d) {
+                const double sum = g[0][d] + g[1][d];
+                const double difference = g[0][d] - g[1][d];
+                sum2 += sum * sum;
+                difference2 += difference * difference;
+            }
+            valid &= isfinite(sum2) && isfinite(difference2);
         }
     }
     minimum[0][threadIdx.x] = lo[0];
