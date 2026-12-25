@@ -59,6 +59,8 @@ namespace cuda {
 namespace pw {
 namespace internal {
 
+struct FermiState;
+
 /// @brief Which device G-sphere array a diagnostic readback should fetch.
 enum class GField {
     rho,       ///< ρ(G) [Bohr⁻³]
@@ -116,7 +118,8 @@ class DeviceDensity {
                   std::span<const std::complex<AccReal>> initial_density,
                   double mix_beta, int pulay_depth, cpu::xc::XCType xc,
                   bool spin_polarized = false, int n_alpha = 0, int n_beta = 0,
-                  int n_elec = 0, cudaStream_t borrowed_stream = nullptr);
+                  int n_elec = 0, cudaStream_t borrowed_stream = nullptr,
+                  bool coarse = false);
     ~DeviceDensity();
     DeviceDensity(const DeviceDensity&) = delete;
     DeviceDensity& operator=(const DeviceDensity&) = delete;
@@ -135,7 +138,9 @@ class DeviceDensity {
     ///        Restricted path only — collinear uses `exchange_correlation_spin`.
     ///        With a core correction XC sees ρ(G) + ρ_c(G); the double
     ///        counting in `reduce` stays valence-only (CPU `XCBuilder`).
-    void exchange_correlation();
+    void exchange_correlation(DeviceDensity* predictor = nullptr,
+                              const FermiState* state = nullptr,
+                              double target = 0., int budget = 0);
 
     /// @brief Collinear spin XC: ρ_σ(G)→ρ_σ(r), V_xc^σ / ε_xc / E_xc /
     ///        V_xc_σ(G) and e_xc_int_spin. Mirrors `XCBuilder::step_spin`

@@ -14,6 +14,7 @@
 #include "atomiverse/cpu/planewave/internal/projector_harmonics.h"
 #include "atomiverse/cpu/planewave/internal/pw_setup.h"
 #include "atomiverse/cpu/planewave/internal/pw_subspace.h"
+#include "atomiverse/cpu/planewave/internal/xc_builder.h"
 #include "atomiverse/cuda/device/allocation.cuh"
 #include "atomiverse/cuda/device/compat/cub/block/block_reduce.cuh"
 #include "atomiverse/cuda/device/error.cuh"
@@ -173,6 +174,7 @@ struct DavidsonState {
     // (columns seeds..seeds+guesses) until the first capacity restart.
     double tolerance;
     int seeds, guesses;
+    bool predicting = false, poor = false;
 };
 
 // Keep the projected matrix a fixed size without reading rank back to the
@@ -351,6 +353,45 @@ __global__ void initialize(DavidsonState* state, int initial, int rounds,
               false,   tolerance, seeds, guesses};
 }
 
+// Restricted, non-accepting SCF sweeps may start from only the previous
+// Ritz block. Preserve the independent pool and its H images for the same
+// first-residual restart as cpu::pw::internal::DavidsonSolver::step.
+__global__ void predict_panel(const FermiState* scf, double target, int budget,
+                              int ng, int bands, int initial,
+                              const cuDoubleComplex* previous,
+                              const cuDoubleComplex* image,
+                              cuDoubleComplex* basis, cuDoubleComplex* h_basis,
+                              cuDoubleComplex* backup, DavidsonState* state) {
+    if (!scf->iterations || scf->iterations + 1 >= budget
+        || scf->band_threshold <= target)
+        return;
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < ng * initial) {
+        backup[i] = basis[i];
+        backup[ng * initial + i] = h_basis[i];
+        basis[i] = i < ng * bands ? previous[i] : cuDoubleComplex{};
+        h_basis[i] = i < ng * bands ? image[i] : cuDoubleComplex{};
+    }
+    if (!i) {
+        state->active = state->previous = bands;
+        state->guesses = 0;
+        state->predicting = true;
+    }
+}
+
+__global__ void restore_seeds(const DavidsonState* state, int size,
+                              const cuDoubleComplex* backup,
+                              cuDoubleComplex* basis,
+                              cuDoubleComplex* h_basis) {
+    if (!state->poor)
+        return;
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < size) {
+        basis[i] = backup[i];
+        h_basis[i] = backup[size + i];
+    }
+}
+
 __global__ void restart_panel(const DavidsonState* state, int ng, int bands,
                               int capacity, const cuDoubleComplex* ritz,
                               const cuDoubleComplex* hritz,
@@ -390,6 +431,9 @@ __global__ void finish_iteration(FermiState* state, const double* terms,
     state->previous = state->energy;
     state->energy = state->band - 2 * terms[1] - terms[2] + terms[1] + terms[0]
                     + ewald + state->entropy_energy;
+    if (state->iterations
+        && state->residual <= cpu::pw::internal::XcPredictor::kAnchorResidual)
+        state->anchored = true;
     state->residual = terms[4];
     const double current =
         state->iterations
@@ -647,6 +691,8 @@ __global__ void accept_direction(const double* norms, DavidsonState* state,
         state->failure = -3;
         return;
     }
+    if (state->predicting && norms[0] > .01)
+        state->poor = true;
     // As on the CPU, only the normalized, twice-projected norm decides
     // independence; the raw preconditioned size only has to be nonzero.
     if (norms[0] >= state->tolerance && norms[1] > 0 && norms[2] >= 1e-12)
@@ -680,7 +726,14 @@ __global__ void append_images(int ng, const int* destinations,
             images[size_t(blockIdx.y) * ng + index];
 }
 
-__global__ void finish_round(DavidsonState* state) {
+__global__ void finish_round(DavidsonState* state, int bands) {
+    state->predicting = false;
+    if (state->poor) {
+        state->guesses = bands;
+        state->active = state->previous = state->seeds + bands;
+        state->poor = false;
+        return;
+    }
     state->frozen = state->active == state->previous || --state->remaining == 0;
     state->previous = state->active;
 }
@@ -911,6 +964,9 @@ DeviceBandSolver::~DeviceBandSolver() { release(); }
 void DeviceBandSolver::release() noexcept {
     if (stream_)
         cudaStreamSynchronize(stream_);
+    if (scf_graph_)
+        cudaGraphExecDestroy(scf_graph_);
+    device_free(d_seed_backup_);
     device_free(d_grid_);
     free_tables();
     device_free(d_sub_);
@@ -1421,7 +1477,8 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
                                      int electrons, double width, double volume,
                                      double ewald, double tolerance, int budget,
                                      FermiState* destination, bool mp1,
-                                     std::span<const double> weights) {
+                                     std::span<const double> weights,
+                                     DeviceDensity* predictor) {
 #if CUDART_VERSION >= 12040
     if (budget < 1 || weights.size() != std::size_t(n_kpts_)
         || density.stream() != stream_ || d_levels_
@@ -1430,14 +1487,15 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
     bind_kpoint(0);
     struct Run {
         cudaGraph_t graph{};
-        cudaGraphExec_t executable{};
+
         ~Run() {
-            if (executable)
-                cudaGraphExecDestroy(executable);
             if (graph)
                 cudaGraphDestroy(graph);
         }
     } run;
+    if (channels == 1)
+        d_seed_backup_ = device_alloc<cufftDoubleComplex>(
+            2 * std::size_t(ng_cap_) * cap_sub_);
     const std::size_t levels = std::size_t(channels) * n_bands_ * n_kpts_;
     d_levels_ = device_alloc<double>(2 * levels + n_kpts_);
     auto* d_weights = d_levels_ + 2 * levels;
@@ -1487,7 +1545,7 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         if (channels == 2)
             density.exchange_correlation_spin();
         else {
-            density.exchange_correlation();
+            density.exchange_correlation(predictor, state, tolerance_, budget);
             density.assemble_veff();
         }
         for (int spin = 0; spin < channels; ++spin) {
@@ -1497,6 +1555,18 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
                 bind_kpoint(k);
                 initialize_panel(40, tolerance_, cached_ritz(k, spin), state,
                                  channels == 1);
+                if (channels == 1
+                    && n_sub0_ + n_bands_
+                           < panel_capacity(ng_, n_sub0_, n_bands_)) {
+                    const auto* previous = cached_ritz(k, spin);
+                    apply_h(previous, d_hritz_, n_bands_);
+                    predict_panel<<<n_blocks(ng_ * (n_sub0_ + n_bands_)),
+                                    kBlock, 0, stream_>>>(
+                        state, tolerance_, budget, ng_, n_bands_,
+                        n_sub0_ + n_bands_, previous, d_hritz_, d_sub_, d_hsub_,
+                        d_seed_backup_,
+                        reinterpret_cast<DavidsonState*>(d_state_));
+                }
                 cudaGraphConditionalHandle inner;
                 ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
                     &inner, body, 0, cudaGraphCondAssignDefault));
@@ -1566,8 +1636,10 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         }
         throw;
     }
-    ATV_CUDA_CHECK(cudaGraphInstantiate(&run.executable, run.graph, 0));
-    ATV_CUDA_CHECK(cudaGraphLaunch(run.executable, stream_));
+    // Destroying an executing conditional graph can wait for every loop
+    // iteration. Retain the executable until release() drains the stream.
+    ATV_CUDA_CHECK(cudaGraphInstantiate(&scf_graph_, run.graph, 0));
+    ATV_CUDA_CHECK(cudaGraphLaunch(scf_graph_, stream_));
 #else
     throw std::runtime_error("PW smearing graph requires CUDA 12.4");
 #endif
@@ -1739,7 +1811,10 @@ void DeviceBandSolver::enqueue_sweep() {
     apply_h(d_trial_, d_hdelta_, nb);
     append_images<<<dim3(n_blocks(ng), nb), kBlock, 0, stream_>>>(
         ng, d_destinations_, d_hdelta_, d_hsub_);
-    finish_round<<<1, 1, 0, stream_>>>(state);
+    if (d_seed_backup_ && n_sub0_ + nb < capacity)
+        restore_seeds<<<n_blocks(ng * (n_sub0_ + nb)), kBlock, 0, stream_>>>(
+            state, ng * (n_sub0_ + nb), d_seed_backup_, d_sub_, d_hsub_);
+    finish_round<<<1, 1, 0, stream_>>>(state, nb);
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 
@@ -2027,7 +2102,8 @@ __global__ void certify_bands(const DavidsonState* panel, const double* norms,
 void DeviceBandSolver::enqueue_final_bands(FinalBandDestination out,
                                            double* spectrum,
                                            FinalBandStatus* status,
-                                           double tolerance) {
+                                           double tolerance,
+                                           const cufftDoubleComplex* trial) {
     if (bound_k_ < 0 || out.expected_k != bound_k_ || out.ng != ng_
         || out.bands != n_bands_ || !out.coefficients || !out.residual_work
         || !out.device_norms || !spectrum || !status || !(tolerance > 0)
@@ -2036,8 +2112,7 @@ void DeviceBandSolver::enqueue_final_bands(FinalBandDestination out,
     // Certify at `tolerance`; stop the solve with the shared CPU/CUDA margin
     // so the independent Hψ − εψ recheck is not decided by roundoff.
     enqueue_solve(cpu::pw::internal::kFinalSolveSweeps,
-                  cpu::pw::internal::final_band_solve_target(tolerance),
-                  nullptr);
+                  cpu::pw::internal::final_band_solve_target(tolerance), trial);
     enqueue_norms(out);
     certify_bands<<<1, 1, 0, stream_>>>(
         reinterpret_cast<DavidsonState*>(d_state_), out.device_norms, n_bands_,

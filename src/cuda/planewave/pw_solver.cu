@@ -590,7 +590,13 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         this->poll_criteria_(final.iterations - 1, device, ctx);
         result_.converged = this->converged();
     };
+    std::unique_ptr<internal::DeviceDensity> predictor;
     if (resident) {
+        if (!spin_polarized && xc == cpu::xc::XCType::PBE && limit > 1
+            && band_target < cpu::pw::internal::BandTolerance::kInitialHa)
+            predictor = std::make_unique<internal::DeviceDensity>(
+                prob.grid(), ws.density().total, mix_beta, 1, xc, false, 0, 0,
+                n_elec, den.stream(), true);
         this->status_.reset();
         this->metrics_ = ConvergenceMetrics{};
         solver.enqueue_fermi(den, spin_polarized ? 2 : 1, n_elec, degauss_ha,
@@ -598,7 +604,7 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                              frozen ? frozen->scf_destination() : nullptr,
                              smearing
                                  == electronic::Smearing::methfessel_paxton,
-                             prob.mesh.kg.weights);
+                             prob.mesh.kg.weights, predictor.get());
         if (!frozen)
             publish_scf(solver.retrieve_fermi());
     } else if (spin_polarized && use_smear) {

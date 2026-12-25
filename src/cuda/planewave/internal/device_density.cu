@@ -23,9 +23,11 @@
 /// object (`stream_`). Kernels, cuFFT and cuBLAS are stream-ordered;
 /// mixing and history selection remain on device.
 
+#include "atomiverse/cpu/planewave/internal/xc_builder.h"
 #include "atomiverse/cpu/planewave/internal/xc_quadrature.h"
 #include "atomiverse/cuda/device/allocation.cuh"
 #include "atomiverse/cuda/planewave/internal/device_density.cuh"
+#include "atomiverse/cuda/planewave/internal/device_solver.cuh"
 
 #include "atomiverse/cuda/device/error.cuh"
 #include "atomiverse/cuda/device/launch.cuh"
@@ -390,6 +392,27 @@ inline void check_cublas(cublasStatus_t s, const char* what) {
             + what + ": " + std::to_string(static_cast<int>(s)));
 }
 
+// XcPredictor::step uses the smaller PBE grid only before a sweep
+// can be accepted. Anchor its potential to the full grid once the density
+// settles. Only full-grid energies are eligible for publication.
+__global__ void predict_pbe(const FermiState* scf, double target, int budget,
+                            int ng, const cufftDoubleComplex* coarse,
+                            cufftDoubleComplex* full,
+                            cufftDoubleComplex* delta) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= ng || scf->iterations >= budget / 2
+        || (scf->iterations && scf->band_threshold <= target))
+        return;
+    if (scf->anchored)
+        full[i] = {coarse[i].x + delta[i].x, coarse[i].y + delta[i].y};
+    else if (scf->iterations
+             && scf->residual
+                    <= cpu::pw::internal::XcPredictor::kAnchorResidual)
+        delta[i] = {full[i].x - coarse[i].x, full[i].y - coarse[i].y};
+    else
+        full[i] = coarse[i];
+}
+
 } // namespace
 
 // ── DeviceDensity ────────────────────────────────────────────────────────
@@ -398,7 +421,7 @@ DeviceDensity::DeviceDensity(
     cpu::pw::internal::PWGridView grid,
     std::span<const std::complex<AccReal>> initial_density, double mix_beta,
     int pulay_depth, cpu::xc::XCType xc, bool spin_polarized, int n_alpha,
-    int n_beta, int n_elec, cudaStream_t borrowed_stream)
+    int n_beta, int n_elec, cudaStream_t borrowed_stream, bool coarse)
     : ng0_(grid.modes.count()),
       nr_(grid.modes.nx * grid.modes.ny * grid.modes.nz),
       nc_((grid.modes.nx / 2 + 1) * grid.modes.ny * grid.modes.nz),
@@ -409,12 +432,12 @@ DeviceDensity::DeviceDensity(
       // FFTPlan3D cannot be default-constructed, so we build it first then
       // rebind via set_stream once stream_ exists.
       fft_(grid.modes.nx, grid.modes.ny, grid.modes.nz),
-      xc_fft_(cpu::pw::internal::xc_quadrature_dimension(grid.modes.nx, gga_,
-                                                         grid.modes),
-              cpu::pw::internal::xc_quadrature_dimension(grid.modes.ny, gga_,
-                                                         grid.modes),
-              cpu::pw::internal::xc_quadrature_dimension(grid.modes.nz, gga_,
-                                                         grid.modes)) {
+      xc_fft_(cpu::pw::internal::xc_quadrature_dimension(
+                  grid.modes.nx, gga_ && !coarse, grid.modes),
+              cpu::pw::internal::xc_quadrature_dimension(
+                  grid.modes.ny, gga_ && !coarse, grid.modes),
+              cpu::pw::internal::xc_quadrature_dimension(
+                  grid.modes.nz, gga_ && !coarse, grid.modes)) {
     if (pulay_depth < 1)
         throw std::invalid_argument(
             "cuda::pw::internal::DeviceDensity: pulay_depth must be >= 1");
@@ -771,7 +794,20 @@ DeviceDensity::xc_input(const cufftDoubleComplex* valence, int channel) {
     return input;
 }
 
-void DeviceDensity::exchange_correlation() { restricted_xc(d_rho_G_); }
+void DeviceDensity::exchange_correlation(DeviceDensity* predictor,
+                                         const FermiState* state, double target,
+                                         int budget) {
+    restricted_xc(d_rho_G_);
+    if (predictor) {
+        predictor->restricted_xc(d_rho_G_);
+        // This quadrature workspace never assembles Veff. Keep the anchor
+        // there so the next restricted_xc can overwrite the coarse potential.
+        predict_pbe<<<n_blocks(ng0_), kBlock, 0, stream_>>>(
+            state, target, budget, ng0_, predictor->d_V_xc_G_, d_V_xc_G_,
+            predictor->d_V_eff_G_);
+        ATV_CUDA_CHECK(cudaGetLastError());
+    }
+}
 
 void DeviceDensity::restricted_xc(const cufftDoubleComplex* valence) {
     const int nx = xc_fft_.nx(), ny = xc_fft_.ny(), nz = xc_fft_.nz();

@@ -23,6 +23,7 @@
 #include "atomiverse/cpu/planewave/pw_solver.h"
 #include "atomiverse/cpu/xc/xc_functional.h"
 #include "atomiverse/cuda/planewave/internal/device_density.cuh"
+#include "atomiverse/cuda/planewave/internal/device_solver.cuh"
 
 #include <atomiverse/cuda/device/compat/cuda_runtime.h>
 #include <cmath>
@@ -275,6 +276,43 @@ TEST(DeviceDensity, ExchangeCorrelationResolvesHighFrequencyDensity) {
         SCOPED_TRACE(static_cast<int>(xc));
         expect_stage_parity(xc, Stage::exchange_correlation, true);
     }
+}
+
+TEST(DeviceDensity, ExchangeCorrelationAnchorsPredictorBeforeFinalGrid) {
+    using ATV::cuda::pw::internal::FermiState;
+    cpupw::PWSetup prob;
+    cpupw::PWWorkspace ws;
+    build_problem(prob, ws);
+    DeviceDensity den(prob.grid(), ws.density().total, kMixBeta, kDepth,
+                      XCType::PBE);
+    DeviceDensity coarse(prob.grid(), ws.density().total, kMixBeta, 1,
+                         XCType::PBE, false, 0, 0, 0, den.stream(), true);
+    cpupw::XCBuilder builder;
+    builder.prepare(ws);
+    constexpr int budget = 10;
+    constexpr double target = 1e-10;
+    cpupw::XcPredictor predictor(true, budget);
+    FermiState* device = nullptr;
+    ASSERT_EQ(cudaMalloc(&device, sizeof(FermiState)), cudaSuccess);
+    std::vector<std::complex<double>> potential(ws.n_g);
+    for (int step = 0; step < 4; ++step) {
+        FermiState state{};
+        state.iterations = step;
+        state.residual = cpupw::XcPredictor::kAnchorResidual;
+        state.anchored = step >= 2;
+        state.band_threshold = step == 3 ? target : 1e-5;
+        ASSERT_EQ(cudaMemcpyAsync(device, &state, sizeof(state),
+                                  cudaMemcpyHostToDevice, den.stream()),
+                  cudaSuccess);
+        den.exchange_correlation(&coarse, device, target, budget);
+        den.fetch_g(GField::v_xc, potential.data());
+        predictor.step(builder, ws, XCType::PBE);
+        for (int i = 0; i < ws.n_g; ++i)
+            EXPECT_NEAR(std::abs(potential[i] - ws.V_xc_G[i]), 0., 1e-10)
+                << "step " << step << " mode " << i;
+        predictor.advance(step, state.residual, step == 2);
+    }
+    EXPECT_EQ(cudaFree(device), cudaSuccess);
 }
 
 TEST(DeviceDensity, ExchangeCorrelationProjectsPhasedPw86PbeModes) {

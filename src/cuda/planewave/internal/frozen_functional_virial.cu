@@ -847,6 +847,8 @@ struct FrozenFunctionalWorkspace::Impl {
                           const std::optional<SpinDensityDeviceView>& view) {
         value.auxiliary_electron_count = n_elec;
         const int points = static_cast<int>(weights.size());
+        const cufftDoubleComplex* previous = nullptr;
+        int previous_rows = 0;
         den.hartree();
         if (polarized) {
             for (int channel = 0; channel < 2; ++channel)
@@ -875,7 +877,18 @@ struct FrozenFunctionalWorkspace::Impl {
                      {},
                      k},
                     d_spectrum + (channel * points + k) * bands,
-                    k ? panel_status : total, band_tolerance);
+                    k ? panel_status : total, band_tolerance,
+                    !polarized && filling != electronic::Smearing::none
+                        ? solver.cached_ritz(k, 0)
+                        : (previous_rows == rows
+                                   && filling
+                                          == electronic::Smearing::
+                                              methfessel_paxton
+                               ? previous
+                               : nullptr));
+                previous_rows = rows;
+                previous =
+                    dC + offsets[k] + std::size_t(channel) * rows * bands;
                 if (k)
                     merge_status<<<1, 1, 0, stream>>>(total, panel_status);
             }

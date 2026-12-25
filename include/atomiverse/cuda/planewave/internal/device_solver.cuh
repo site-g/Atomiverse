@@ -52,7 +52,7 @@ struct FermiState {
     double mu, charge, magnetization, band, entropy_energy;
     double energy, previous, residual, band_threshold;
     int iterations, failure;
-    bool converged;
+    bool converged, anchored;
 };
 
 // Internal final-band destination: caller-owned device cache and residual work.
@@ -181,7 +181,8 @@ class DeviceBandSolver {
     void enqueue_fermi(DeviceDensity& density, int channels, int electrons,
                        double width, double volume, double ewald,
                        double tolerance, int budget, FermiState* destination,
-                       bool mp1, std::span<const double> weights);
+                       bool mp1, std::span<const double> weights,
+                       DeviceDensity* predictor);
     FermiState retrieve_fermi();
 
     /// @brief rho_accum += weight·occ·|ψ_b(r)|²/Ω over the first `n_occ`
@@ -319,7 +320,8 @@ class DeviceBandSolver {
     /// @param tolerance Certified band residual norm [Ha]; the solve stops at
     ///        `final_band_solve_target(tolerance)`.
     void enqueue_final_bands(FinalBandDestination out, double* spectrum,
-                             FinalBandStatus* status, double tolerance);
+                             FinalBandStatus* status, double tolerance,
+                             const cufftDoubleComplex* trial = nullptr);
     void accumulate_device_density(const cufftDoubleComplex* panel,
                                    const double* occupations, double volume);
 
@@ -445,6 +447,8 @@ class DeviceBandSolver {
     double* d_inv_ = nullptr; ///< [2]: guarded 1/‖precond‖, 1/‖δ‖.
     unsigned char* d_state_ = nullptr;
     double* d_spectrum_ = nullptr;
+    cudaGraphExec_t scf_graph_ = nullptr;
+    cufftDoubleComplex* d_seed_backup_ = nullptr;
     double* d_levels_ = nullptr;
     FermiState* d_fermi_ = nullptr;
     FermiState* h_fermi_ = nullptr;
