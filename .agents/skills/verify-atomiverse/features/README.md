@@ -22,19 +22,17 @@ assume the unpacked job environment. All cases use metal units and FP64.
 
 ## ESP fitting, weighted CHARMM and open-shell UMP2
 
-Use the product checkout for the paths below. The links point to the sibling
-`decisions` worktree because the verification checkout predates these cases.
 Read both backend fields in the linked table at the revision under review.
 The verification records cover CPU and RTX 5090 at the indicated feature heads.
 
-| Feature | CPU and CUDA state in [benchmarks/roadmap.toml](../../../../../decisions/benchmarks/roadmap.toml) | Verification evidence |
+| Feature | CPU and CUDA state in [benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml) | Verification evidence |
 | --- | --- | --- |
-| esp-fit | [mk](../../../../../decisions/benchmarks/roadmap.toml#L745-L752) and [chelpg](../../../../../decisions/benchmarks/roadmap.toml#L755-L762) | [PySCF water replay](../../../../../decisions/regressions/scf/properties/REFERENCE.md#water-esp-replay-with-pyscf-2151) · `esp-fit/verify-a328774b98.jsonl` |
-| charmm-weighted-14 | [forcefield.charmm-weighted-14](../../../../../decisions/benchmarks/roadmap.toml#L34-L41) | [LAMMPS replay](../../../../../decisions/regressions/forcefield/charmm-weighted-14/REFERENCE.md#weighted-replay) · `charmm-weighted-14/verify-fe234d060/evidence.jsonl` |
-| cuda-ump2 | No UMP2 entry. The [RMP2 row](../../../../../decisions/benchmarks/roadmap.toml#L95-L105) covers restricted references only. See the [UMP2 method row for CPU and CUDA](../../../../../decisions/docs/roadmap/post-hf.md#L17). | [PySCF spin channels](../../../../../decisions/regressions/scf/mp2/REFERENCE.md#open-shell-ump2-spin-channels) · `cuda-ump2/final/merge-7707f6f3d.jsonl` (CPU `cpu2`, CUDA `gpu`) |
+| esp-fit | [mk](../../../../benchmarks/roadmap.toml#L745-L752) and [chelpg](../../../../benchmarks/roadmap.toml#L755-L762) | [PySCF water replay](../../../../regressions/scf/properties/REFERENCE.md#water-esp-replay-with-pyscf-2151) · `esp-fit/verify-a328774b98.jsonl` |
+| charmm-weighted-14 | [forcefield.charmm-weighted-14](../../../../benchmarks/roadmap.toml#L34-L41) | [LAMMPS replay](../../../../regressions/forcefield/charmm-weighted-14/REFERENCE.md#weighted-replay) · `charmm-weighted-14/verify-fe234d060/evidence.jsonl` |
+| cuda-ump2 | No UMP2 entry. The [RMP2 row](../../../../benchmarks/roadmap.toml#L95-L105) covers restricted references only. See the [UMP2 method row for CPU and CUDA](../../../../docs/roadmap/post-hf.md#L17). | [PySCF spin channels](../../../../regressions/scf/mp2/REFERENCE.md#open-shell-ump2-spin-channels) · `cuda-ump2/final/merge-7707f6f3d.jsonl` (CPU `cpu2`, CUDA `gpu`) |
 
 Resolve run records under `.tack-autodev-evidence/atomiverse-approved-decisions/`
-beside the two worktrees. Use the case-specific build instructions below.
+beside the verification worktree. Use the case-specific build instructions below.
 The skill's `clients.cmake` and Launch flags are for minimizers only.
 
 ### Water ESP charges
@@ -77,10 +75,10 @@ to launch. See `commands` beside the CHARMM evidence for the working retry.
 
 ### Open-shell UMP2 energies
 
-Build [ump2-open-shell.cpp](../../../../../decisions/regressions/scf/mp2/ump2-open-shell.cpp)
+Build [ump2-open-shell.cpp](../../../../regressions/scf/mp2/ump2-open-shell.cpp)
 as a standalone C++20 executable linked to `atomiverse` with
 `-DATV_BUILD_HF=ON`. For CUDA use CUDA C++20, `--expt-relaxed-constexpr`
-and `-DCMAKE_CUDA_ARCHITECTURES=80`. Include the [CUDA tutorial](../../../../../decisions/docs/tutorial/methods/scf-mp2.md#cuda-open-shell-mp2) target
+and `-DCMAKE_CUDA_ARCHITECTURES=80`. Include the [CUDA tutorial](../../../../docs/tutorial/methods/scf-mp2.md#cuda-open-shell-mp2) target
 only when CUDA is enabled. A CPU build can also report double precision
 and will fail to link the tutorial. Check dependencies with
 `ldd ./ump2_open_shell` and run `./ump2_open_shell` from each build directory.
@@ -103,9 +101,9 @@ Keep the molecular pin commands unchanged.
 
 ## Wilson CUDA negative control
 
-For `fix-cuda-mutation-build`, run the [build and GPU commands](../../../../../decisions/.agents/skills/verify-atomiverse/features/cuda-mutation.md)
-from the sibling `decisions` checkout containing the
-[helper](../../../../../decisions/.agents/skills/verify-atomiverse/cuda_mutation.py).
+For `fix-cuda-mutation-build`, run the [build and GPU commands](cuda-mutation.md)
+from this verification checkout with the
+[helper](../cuda_mutation.py).
 Set `CHECKOUT` separately to the clean internal-coordinates checkout.
 The helper enables MD for `MrecRecorder`. The FIRE launch flags disable MD
 and would break the test link. Use the CUDA stub only for listing on testbox.
@@ -116,4 +114,4 @@ root above. For Wilson revision `614d130bc`, the CPU host record at stage
 stage `verified` shows six FP64 baseline passes and six mutant failures at
 the pinned assertions. The host step only builds and lists the CUDA tests.
 This verification tool has no product row in
-[benchmarks/roadmap.toml](../../../../../decisions/benchmarks/roadmap.toml).
+[benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml).
