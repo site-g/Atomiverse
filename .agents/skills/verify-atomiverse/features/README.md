@@ -73,3 +73,20 @@ with `/oracle/lib/python3.12/site-packages` on `PYTHONPATH` and
 `/oracle/lib` first on `LD_LIBRARY_PATH`. Check that `lammps.lammps()`
 starts and reports 20250722 before timing. The mounted interpreter failed
 to launch. See `commands` beside the CHARMM evidence for the working retry.
+
+## Wilson CUDA negative control
+
+For `fix-cuda-mutation-build`, run the [build and GPU commands](../../../../../decisions/.agents/skills/verify-atomiverse/features/cuda-mutation.md)
+from the sibling `decisions` checkout containing the
+[helper](../../../../../decisions/.agents/skills/verify-atomiverse/cuda_mutation.py).
+Set `CHECKOUT` separately to the clean internal-coordinates checkout.
+The helper enables MD for `MrecRecorder`. The FIRE launch flags disable MD
+and would break the test link. Use the CUDA stub only for listing on testbox.
+
+Read `fix-cuda-mutation-build/final/replay-2ffc23f6d.jsonl` under the evidence
+root above. For Wilson revision `614d130bc`, the CPU host record at stage
+`built` shows both CUDA objects rebuilt exactly once. The RTX 5090 record at
+stage `verified` shows six FP64 baseline passes and six mutant failures at
+the pinned assertions. The host step only builds and lists the CUDA tests.
+This verification tool has no product row in
+[benchmarks/roadmap.toml](../../../../../decisions/benchmarks/roadmap.toml).
