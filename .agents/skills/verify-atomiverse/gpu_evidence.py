@@ -150,13 +150,25 @@ def profile(path, window=None):
         lo, hi = bounds["lo"], bounds["hi"]
         if hi <= lo:
             raise ValueError("empty profiling window")
+        queries = []
+        for kind in ("KERNEL", "MEMCPY", "MEMSET", "MEMCPY2"):
+            table = "CUPTI_ACTIVITY_KIND_" + kind
+            if table not in tables:
+                continue
+            if db.execute(
+                f"SELECT 1 FROM {table} WHERE typeof(start) != 'integer' "
+                "OR typeof(end) != 'integer' OR end < start LIMIT 1"
+            ).fetchone():
+                raise ValueError(f"incomplete {kind} interval")
+            queries.append(
+                f"SELECT start,end,'{kind}' FROM {table} WHERE end > :lo AND start < :hi"
+            )
         if db.execute("""
             SELECT 1 FROM CUPTI_ACTIVITY_KIND_KERNEL k
             LEFT JOIN StringIds s ON k.shortName = s.id
-            WHERE k.start IS NULL OR k.end IS NULL OR k.end < k.start
-               OR s.value IS NULL OR s.value = '' LIMIT 1
+            WHERE s.value IS NULL OR s.value = '' LIMIT 1
         """).fetchone():
-            raise ValueError("incomplete kernel interval or missing name")
+            raise ValueError("missing kernel name")
         top = nsight.kernel_summary(db, bounds, top=3)
         if not top or top[0]["total_ns"] <= 0:
             raise ValueError("no complete kernels in window")
@@ -168,11 +180,6 @@ def profile(path, window=None):
                 "error": "missing measured window for utilization",
             }
 
-        queries = [
-            f"SELECT start,end,'{kind}' FROM CUPTI_ACTIVITY_KIND_{kind} WHERE end > :lo AND start < :hi"
-            for kind in ("KERNEL", "MEMCPY", "MEMSET", "MEMCPY2")
-            if "CUPTI_ACTIVITY_KIND_" + kind in tables
-        ]
         # In start order only the portion past the previous union contributes.
         device_end = kernel_end = lo
         device_ns = kernel_ns = 0

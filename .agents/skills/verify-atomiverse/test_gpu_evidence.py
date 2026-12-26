@@ -8,9 +8,8 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-import pytest
-
 import gpu_evidence as evidence
+import pytest
 
 REFERENCE = 4 * (5 / 16) ** 2
 FIXTURE = Path(__file__).resolve().parents[3] / "tests/benchmarks/test_nsight.py"
@@ -175,6 +174,9 @@ def test_producer_failure_is_not_parity(bundle, capsys):
         "corrupt",
         "DROP TABLE CUPTI_ACTIVITY_KIND_KERNEL",
         "DELETE FROM CUPTI_ACTIVITY_KIND_KERNEL",
+        "UPDATE CUPTI_ACTIVITY_KIND_MEMCPY SET end=NULL",
+        "UPDATE CUPTI_ACTIVITY_KIND_MEMCPY SET end=start-1",
+        "UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET start='bad'",
         "DELETE FROM StringIds WHERE id=5",
         "UPDATE NVTX_EVENTS SET end=start",
     ],
