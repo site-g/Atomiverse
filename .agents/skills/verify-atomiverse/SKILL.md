@@ -1,6 +1,6 @@
 ---
 name: verify-atomiverse
-description: Verify Atomiverse CPU and CUDA behavior through public drivers and charge fits. Use for constrained constant-potential electrodes, minimizer control, MK and CHELPG ESP fitting, weighted CHARMM 1–4 interactions, open-shell UMP2 energies, spin-conserving UHF TDA, through-g RHF integrals and gradients, damped Coulomb, Gaussian Hirshfeld charges, canonical Monte Carlo, LINCS, molecular XDM, D3(BJ), PIM induced dipoles, empty-spin PW stress, restricted CCSD energy or rRESPA fixes.
+description: Verify Atomiverse CPU and CUDA behavior through public drivers and charge fits. Use for constrained constant-potential electrodes, minimizer control, MK and CHELPG ESP fitting, weighted CHARMM 1–4 interactions, open-shell UMP2 energies, spin-conserving UHF TDA, through-g RHF integrals and gradients, damped Coulomb, Gaussian Hirshfeld charges, canonical Monte Carlo, LINCS, molecular XDM, D3(BJ), PIM induced dipoles, empty-spin PW stress, restricted CCSD energy, rRESPA fixes, Gasteiger charges or thermal GFN1 replay.
 ---
 
 # Verify Atomiverse

@@ -523,3 +523,54 @@ from the benchmark build. Langevin requires outer `post_force`. Explicit
 wrong placement and standalone NoseHoover must still fail.
 See `respa-fixes/final/confirm-af1cc8c62.jsonl` and `respa-fixes/final/trajectories.jsonl`
 under `.tack-autodev-evidence/atomiverse-finish/`.
+
+## Gasteiger–Marsili charges
+
+See the Gasteiger row in [Multiscale](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/multiscale.md#L17)
+and `forcefield.gasteiger` in [benchmark coverage](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L106-L115).
+Run from the landed product checkout with the matching staged Python package.
+Build `_atomiverse` with PYTHON, SEMIEMPIRICAL and EVALUATE enabled.
+Use the CPU extension on testbox and the corresponding CUDA extension on the card.
+
+| Backend | Landed evidence at `79e6959aa` | Replay |
+| --- | --- | --- |
+| CPU | Done. Both public paths passed all eight AmberTools 26.0 cases. | `python -m regressions.multiscale.gasteiger.check` |
+| CUDA | Done. Both paths passed the same pins and CPU parity in double, mixed and single builds. | `python -m regressions.multiscale.gasteiger.check --cuda` |
+
+The default replay selects CPU even with a CUDA build. The flag selects
+`device="cuda"` for both `GasteigerCharges.assign(mol)` and
+`Evaluate.run(frame)`. Use one connected explicit-hydrogen graph with
+distinct bonds and a GPU supporting cooperative launch. Check GAS labels
+in graph order and the molecular total as well as individual charges.
+See [the AmberTools pins and tolerances](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/multiscale/gasteiger/REFERENCE.md)
+and `gasteiger/final/confirm79.jsonl` under the run evidence root.
+
+## Thermal GFN1 handover
+
+Replay instructions for `gfn1-fermi` at `bb03043d8` apply only to that
+checkout. Keep the [landed GFN1 row](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/semiempirical.md#L71)
+separate. See `gfn1-fermi/verify-bb03043d8.jsonl` under the run evidence root.
+
+Enable SEMIEMPIRICAL and EVALUATE. The verification build attached
+`thermal.cpp` as `thermal_cpu` and `thermal.cu` as `thermal_cuda` from
+`regressions/semiempirical/gfn1-xtb`, each linked to `atomiverse` through
+a scratch CMake project include. These targets are absent from the default
+build. Both clients pass kelvin as the third GFN1 constructor argument.
+Use the xtb 6.8.0 thermal pins in that directory's REFERENCE.md.
+On testbox, run the CPU client against all 16 pins.
+On the card, record the double build's `thermal_cuda` output in pin order
+using the same atom counts, temperatures and Z/xyz rows as the checker.
+Keep extra parity probes separate. Back on testbox, pass the 16 raw
+`GFN1 ` lines on stdin and the CPU executable second.
+
+```bash
+check=regressions/semiempirical/gfn1-xtb/check_thermal.py
+python3 "$check" "$build/thermal_cpu"
+python3 "$check" - "$build/thermal_cpu" < "$scratch/thermal_cuda.txt"
+```
+
+For the archived numeric JSON arrays in `thermal_cuda.jsonl`, restore
+the `GFN1 ` prefix and space-separated fields for the first 16 rows.
+The CPU executable supplies the denominator for energy and every force
+component. Omitting it checks only the pins. If testbox discovery needs
+`libcuda.so.1`, use the toolkit stub there only. Keep it out of the GPU job.
