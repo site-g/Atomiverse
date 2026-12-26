@@ -97,16 +97,17 @@ variables in the testbox build command, with the skill available at
 
 ```bash
 gpu="${build%/*}/double"
-stage="/mdata/lijichen/molcrafts/Atomiverse/.tack/tmp/verifier/${gpu##*/}"
-mkdir -p "$stage"
+scratch=/mdata/lijichen/molcrafts/Atomiverse/.tack/tmp/verifier
+mkdir -p "$scratch"
+stage=$(mktemp -d "$scratch/double-XXXXXXXX")
 "$deps/cuda_build.sh" "$PWD" "$gpu" "$stage/clients.tar" \
   "$targets" -DATV_CUDA_PREC_MODE=double "${flags[@]}"
 printf '%s\n' "$gpu" > "$stage/gpu-path"
 ```
 
-Pass the absolute value of `stage` as an environment variable to the
-item's single GPU job. Use the same shared paths on both machines.
-Run this block in the job output directory.
+Follow [GPU evidence](features/gpu-evidence.md) for preflight, CPU capture,
+profiling and offline assessment. Pass absolute `stage`, `skill` and the
+tested `revision` to the single GPU job. Run from the tested checkout.
 
 ```bash
 (
@@ -120,9 +121,9 @@ export LD_LIBRARY_PATH=/mdata/lijichen/molcrafts/Atomiverse/.tack/deps/rust/lib:
 export OMP_NUM_THREADS=2
 nvidia-smi -L
 ldd "$gpu/verify_fire"
-"$gpu/verify_fire" 2>&1 | tee fire-cuda.log
-grep -Fx 'cap=0 budget=4 moves=2 E=0.390625 reason=force_converged' fire-cuda.log
-grep -Fx 'cap=0 budget=1099511627776 moves=2 E=0.390625 reason=force_converged' fire-cuda.log
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD:$skill:${PYTHONPATH:-}"
+python "$skill/gpu_evidence.py" capture "$stage" cuda "$revision" fire-quadratic double timeout 120 "$gpu/verify_fire"
+# Insert the profile and export block from GPU evidence here, before cleanup.
 )
 ```
 
@@ -131,9 +132,9 @@ Check FP64 energies, forces and virials componentwise at 1e-9 relative,
 with exact zeros. Resident control also needs a device loop review and
 checks of custom criteria, rollback and the first stop index.
 
-After saving evidence, remove only the shared transfer files on testbox.
+After offline assessment and archiving the evidence, remove only the shared transfer files on testbox.
 
 ```bash
 rm -- "$stage/clients.tar" "$stage/clients.tar.tests" "$stage/gpu-path"
-rmdir "$stage"
+# Retain raw.jsonl and profile.sqlite for offline reassessment.
 ```
