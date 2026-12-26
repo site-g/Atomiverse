@@ -665,3 +665,70 @@ the `GFN1 ` prefix and space-separated fields for the first 16 rows.
 The CPU executable supplies the denominator for energy and every force
 component. Omitting it checks only the pins. If testbox discovery needs
 `libcuda.so.1`, use the toolkit stub there only. Keep it out of the GPU job.
+
+## Direct RPA, RRHO and single-grid Γ GPW
+
+Use the product checkout at the tested revision. The linked roadmap rows own
+backend status. The [benchmark catalog](../../../../benchmarks/roadmap.toml)
+tracks coverage separately under `excited-states.direct-rpa`, `rrho` and
+`dft.gpw.periodic`. Evidence paths below start at
+`.tack-autodev-evidence/atomiverse-finish/`.
+
+| Landed feature and roadmap | CPU evidence | CUDA evidence | Confirmation |
+| --- | --- | --- | --- |
+| [Direct RPA](../../../../docs/roadmap/excited-states.md) | Verified H₂ and water against PySCF 2.15.1 | Verified FP64 energies, trace and all singlet roots against CPU and PySCF | `cuda-rpa/final/d0e8ba0d3.jsonl` |
+| [RRHO thermochemistry](../../../../docs/roadmap/molecular-dynamics.md) | Verified five PySCF 2.15.1 geometries | Verified the same five, including an isolated atom and an unstable stretch, against CPU and PySCF | `cuda-rrho/final/9020ca831.jsonl` |
+| [Γ RKS PBEsol](../../../../docs/roadmap/dft.md) | Partial. H₂ and water dimer passed CP2K 2026.2 energy, forces and diagonal stress | Partial. The same single-grid cases passed CP2K and FP64 CPU parity | `gpw-gamma-pbesol-force-parity/final/confirm.jsonl` at `b2b06c2c7` |
+| [Γ UKS screening](../../../../docs/roadmap/dft.md) | Partial. Four H₃ functionals passed CP2K 2026.2 signed levels and derivatives | Partial. H₃ passed the same checks and CPU parity. Empty-β H₂ passed eight CPU level comparisons | `gpw-uks-screening-parity/final/confirm.jsonl` at `a5e5d8af1` |
+
+Link standalone clients to `atomiverse` as C++20 for CPU and CUDA C++20
+for GPU. The minimizer targets do not build these clients. Use CUDA
+architecture 80 for HF and GPW.
+
+### Direct RPA
+
+Enable `ATV_BUILD_HF`. Run `regressions/scf/green-function/direct-rpa.cpp`
+without arguments. Define `RPA_CUDA` in the CUDA build or the client only
+checks CPU. Run closed-shell `RHF::run(frame)` before `DirectRPA<RHF>::run()`.
+The directory's REFERENCE.md gives both Cartesian STO-3G pin commands.
+Check the exit status, including the invalid-reference checks.
+
+### RRHO thermochemistry
+
+Enable `ATV_BUILD_VIB`. Compile `regressions/response/vibrations/fd_hessian.cpp`
+twice. The compiler selects the backend through `__CUDACC__`. Give the
+checker executable paths in CPU then CUDA order. It supplies `--rrho`
+and the thermal inputs to each client and checks `Hessian::run(frame)`
+results against `rrho_pyscf.jsonl`.
+
+```bash
+python regressions/response/vibrations/check_rrho.py "$cpu_client" "$cuda_client"
+```
+
+### Γ GPW
+
+Enable `ATV_BUILD_GPW`, HF and PW. Use the two replay sections in
+`regressions/gpw/pbe-family/REFERENCE.md`.
+
+* For RKS compile `pbesol.cpp` separately for each backend. Feed each
+  executable one deck on stdin, first the atom count and then one
+  `Z x y z` row per atom in Bohr from `tools/cp2k_oracle/inputs/gpw-d2/`
+  (`off.inp` and `water_off.inp`). The client checks Frame publication.
+  Compare the printed `GPW_PBESOL` energy, signed forces and diagonal
+  pressures to `pbesol.jsonl` and between backends using the reference limits.
+* For UKS enable `ATV_BUILD_BENCHMARKS` and build `atv_periodic_dft`.
+  From the repository root with `gpu` set to the unpacked double build,
+  use the dual-backend executable for both participants.
+
+```bash
+export OMP_NUM_THREADS=8
+export ATV_BENCH_PERIODIC="$gpu/bin/atv_periodic_dft"
+export ATV_BENCH_PERIODIC_CUDA="$ATV_BENCH_PERIODIC"
+python -m benchmarks.periodic.gpw_uks_levels --cuda
+```
+
+For CPU alone point `ATV_BENCH_PERIODIC` at the CPU executable and omit
+`--cuda`. The module checks signed α HOMO, β HOMO and β LUMO after
+both `run(frame)` and `forces(frame)` for H₃. Replay H₂ separately using
+“Empty β at default screening” in REFERENCE.md. CP2K pins its energy.
+The eight spin levels use CPU as the reference.
