@@ -396,3 +396,72 @@ Rejecting every move must fail at the first required commit. Use Evaluate
 on a copy for boundary forces and virial and compare by tag.
 Run `"$build/verify_nvt" --rebuild` in each CUDA precision to check rollback
 after a neighbor rebuild and the final reader sample on continuation.
+
+## LINCS, molecular dispersion and induced dipoles
+
+Read current backend states from the linked roadmap rows. Both CPU and
+single-GPU CUDA passed the FP64 replays below at the listed revisions.
+The DFT table separates molecular, GPW and CUDA coverage. These molecular
+checks establish only the observables below. Evidence paths start at
+`.tack-autodev-evidence/atomiverse-finish/` beside this worktree.
+
+| Backend states | Benchmark coverage | Landed head and confirmation |
+| --- | --- | --- |
+| [LINCS](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/molecular-dynamics.md#L100) | [Constraints](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L715) | `fd6de7e34` · `cuda-lincs/final/confirm-fd6de7e34.jsonl` |
+| [XDM](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/dft.md#L933) | [Molecular XDM](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L602) | `4167148ab` · `mol-xdm/final/confirmation-4167148ab.jsonl` |
+| [D3-BJ](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/dft.md#L927) | [D3(BJ) forces](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L624) | `e447b0fce` · `cuda-d3bj/final/confirm.jsonl` |
+| [PIM SCF](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/force-fields.md#L119) | [Induced dipoles](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L905) | `357f0150b` · `cuda-pim-scf/final/confirmation.jsonl` |
+
+### LINCS
+
+Build [client.cpp](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/dynamics/lincs/REFERENCE.md)
+with MD enabled against `atomiverse` as C++20 for CPU and CUDA C++20 for GPU.
+Generate the OpenMM Reference pins with `tools/openmm_oracle/pin_lincs.py`.
+Feed the linked stdin format to both clients for `MD::run` with `FixLincs`.
+Include the periodic image, ring, 1–3 constraint and rotating square.
+Check positions, velocities and virial at orders 1, 4 and 8. Verify that
+exhausting the iteration budget throws and reversing the projection sign
+breaks the replay.
+
+### Molecular XDM
+
+With HF enabled and CUDA architecture 80, use the
+[postg export and replay](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/scf/dispersion/molecular-xdm/REFERENCE.md).
+Set `r=regressions/scf/dispersion/molecular-xdm` and pass
+`-DCMAKE_PROJECT_Atomiverse_INCLUDE="$PWD/$r/client.cmake"` to the build.
+Both targets use C++20. The include selects `XDM_CUDA` for the device client.
+With PySCF available and `atoms` pointing to the exported splines, run
+`OMP_NUM_THREADS=8 OPENBLAS_NUM_THREADS=1 python "$r/check.py" "$gpu/molecular_xdm" "$atoms" "$gpu/molecular_xdm_cuda"`.
+Check `XDM::run(frame, determinant)` on the three neutral H/O STO-3G
+fixtures and their translations and rotations. Forces hold parameters
+fixed and exclude density response. Record cold JIT time separately.
+Cold startup took 17–34 seconds in verification, exceeding the 10-second
+unit budget. Preserve any timeout alongside the warm result.
+
+### Molecular D3(BJ)
+
+Use the [BJ records](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/scf/dispersion/molecular-d3-bj/REFERENCE.md#public-replay)
+with the shared `regressions/scf/dispersion/molecular-d3-zero/evaluate.cpp`.
+Link against `atomiverse` as C++20 and CUDA C++20. Pass
+`bj s6 s8 a1 a2 cn_cutoff pair_cutoff` to select `scf::D3BJ` through
+`Evaluate::run`. Supply coordinates in Å and cutoffs in Bohr. Keep logging
+enabled and separate startup messages from records. Replay both PBE and
+ωB97M. Only oxygen Fy in mirrored `pyscf_water.xyz` and its +1.25 Å y
+translation uses the documented symmetry bound on each backend.
+Reflection exchanges the hydrogens and reverses Fy at the fixed oxygen.
+
+### PIM induced dipoles
+
+Build [pim-scf.cpp](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/md/polarizable/REFERENCE.md)
+as `verify_pim` against `atomiverse` with MD and Evaluate enabled.
+Use C++20 for CPU and CUDA C++20 with `PIM_CUDA` for the device.
+Run the following from the product root with `build` set to each
+unpacked or local FP64 configuration.
+
+```bash
+python3 -B tools/metalwalls_oracle/inputs/metalwalls/pim-induced-dipole-bulk/closed_form_check.py | "$build/verify_pim"
+```
+
+Check metal-unit `Evaluate::run` and four-step `MD::run`, including
+the induced moments and fixed-point residual. Keep the archived
+MetalWalls and closed-form checks separate from disordered bulk timing.
