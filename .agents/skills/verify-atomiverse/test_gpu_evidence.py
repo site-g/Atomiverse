@@ -8,8 +8,9 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-import gpu_evidence as evidence
 import pytest
+
+import gpu_evidence as evidence
 
 REFERENCE = 4 * (5 / 16) ** 2
 FIXTURE = Path(__file__).resolve().parents[3] / "tests/benchmarks/test_nsight.py"
@@ -149,6 +150,17 @@ def test_missing_or_invalid_record_keeps_profile(bundle, capsys, data):
     report = assess(bundle, capsys, 1)
     assert report["parity"]["error"]
     assert report["profile"]["pass"]
+
+
+@pytest.mark.parametrize("failed", evidence.ROLES)
+def test_producer_failure_only_invalidates_its_section(bundle, capsys, failed):
+    for role in evidence.ROLES:
+        record(bundle, role, '{"energy":1}', status=124 if role == failed else 0)
+    report = assess(bundle, capsys, 1)
+    section = "parity" if failed in ("cpu", "cuda") else "profile"
+    assert f"{failed} producer exit 124: diagnostic" in report[section]["error"]
+    assert not report[section]["pass"]
+    assert report["profile" if section == "parity" else "parity"]["pass"]
 
 
 def test_producer_failure_is_not_parity(bundle, capsys):

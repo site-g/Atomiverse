@@ -9,7 +9,9 @@ from pathlib import Path
 
 from benchmarks.framework import nsight
 
-ROLES = ("cpu", "cuda", "profile", "export")
+PARITY_ROLES = ("cpu", "cuda")
+PROFILE_ROLES = ("profile", "export")
+ROLES = PARITY_ROLES + PROFILE_ROLES
 
 
 def capture(directory, role, revision, case, precision, argv):
@@ -76,9 +78,7 @@ def measurements(case, stdout):
     return values
 
 
-def parity(path, required):
-    from benchmarks.framework.comparison import compare_values
-
+def read_records(path):
     records = {}
     with path.open(encoding="utf8") as source:
         for number, line in enumerate(source, 1):
@@ -100,20 +100,32 @@ def parity(path, required):
                 and isinstance(row["stderr"], str)
             ):
                 raise ValueError(f"incomplete {role} record")
+            if row["precision"] != "double":
+                raise ValueError(f"{role} needs its own precision gate")
+            records[role] = row
+    if len({(r["case"], r["revision"]) for r in records.values()}) > 1:
+        raise ValueError("case or revision mismatch")
+    return records
+
+
+def check_producers(records, roles):
+    for role in roles:
+        if role in records:
+            row = records[role]
             if type(row["status"]) is not int or row["status"] != 0:
                 raise ValueError(
                     f"{role} producer exit {row['status']}: {row['stderr']}"
                 )
-            if row["precision"] != "double":
-                raise ValueError(f"{role} needs its own precision gate")
-            records[role] = row
-    missing = set(ROLES) - records.keys()
+    missing = set(roles) - records.keys()
     if missing:
         raise ValueError(f"missing producers {sorted(missing)}")
-    if len({(r["case"], r["revision"]) for r in records.values()}) != 1:
-        raise ValueError("case or revision mismatch")
+
+
+def parity(records, required):
+    from benchmarks.framework.comparison import compare_values
+
     case = records["cpu"]["case"]
-    cpu, cuda = (measurements(case, records[k]["stdout"]) for k in ("cpu", "cuda"))
+    cpu, cuda = (measurements(case, records[k]["stdout"]) for k in PARITY_ROLES)
     if cpu.keys() != cuda.keys() or not set(required) <= cpu.keys():
         raise ValueError("missing or mismatched observables")
     results = {
@@ -213,21 +225,30 @@ def main(argv=None):
 
     window = dict(zip(("lo", "hi"), args.window)) if args.window else None
     report = {}
-    for name, function, path, option in (
-        ("parity", parity, "raw.jsonl", args.require),
-        ("profile", profile, "profile.sqlite", window),
-    ):
-        try:
-            report[name] = function(args.directory / path, option)
-        except (
-            OSError,
-            sqlite3.Error,
-            ValueError,
-            KeyError,
-            TypeError,
-            OverflowError,
-        ) as error:
-            report[name] = {"pass": False, "error": f"{path}: {error}"}
+    records = None
+    try:
+        records = read_records(args.directory / "raw.jsonl")
+        check_producers(records, PARITY_ROLES)
+        report["parity"] = parity(records, args.require)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+        report["parity"] = {"pass": False, "error": f"raw.jsonl: {error}"}
+
+    try:
+        path = "raw.jsonl"
+        # Preserve standalone SQLite diagnostics when the manifest is unreadable.
+        if records:
+            check_producers(records, PROFILE_ROLES)
+        path = "profile.sqlite"
+        report["profile"] = profile(args.directory / path, window)
+    except (
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        KeyError,
+        TypeError,
+        OverflowError,
+    ) as error:
+        report["profile"] = {"pass": False, "error": f"{path}: {error}"}
     print(json.dumps(report))
     return int(not all(result["pass"] for result in report.values()))
 
