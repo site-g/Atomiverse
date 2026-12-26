@@ -1,6 +1,6 @@
 ---
 name: verify-atomiverse
-description: Verify Atomiverse CPU and CUDA behavior through public drivers and charge fits. Use for minimizer control, MK and CHELPG ESP fitting, weighted CHARMM 1–4 interactions, or open-shell UMP2 energies.
+description: Verify Atomiverse CPU and CUDA behavior through public drivers and charge fits. Use for minimizer control, MK and CHELPG ESP fitting, weighted CHARMM 1–4 interactions, open-shell UMP2 energies, or through-g RHF integrals and gradients.
 ---
 
 # Verify Atomiverse

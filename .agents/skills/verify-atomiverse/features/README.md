@@ -115,3 +115,36 @@ stage `verified` shows six FP64 baseline passes and six mutant failures at
 the pinned assertions. The host step only builds and lists the CUDA tests.
 This verification tool has no product row in
 [benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml).
+
+## Through-g RHF integrals and gradients
+
+For `cuda-higher-l-integrals`, resolve the following links in the product
+checkout at the reviewed revision. For the landed CPU and CUDA states use
+`git show b3bba8e56:benchmarks/roadmap.toml` from either worktree.
+Read each row's `cpu` and `cuda` fields separately. The CPU Rys comparison
+is a reference for device ERIs. Molecular timings do not cover standalone
+transform or integral benchmarks.
+
+| Backend state by capability | Evidence at `b3bba8e56` |
+| --- | --- |
+| [hf.spherical](../../../../benchmarks/roadmap.toml#L423-L431) and [hf.device_eri](../../../../benchmarks/roadmap.toml#L473-L481) | PySCF coefficients and contracted blocks in `regressions/scf/rhf/rhf_high_l.jsonl`, plus CUDA `HermiteIntegrals` comparisons and the signed-index negative control |
+| [hf.rhf.energy](../../../../benchmarks/roadmap.toml#L139-L149) and [hf.rhf.gradient](../../../../benchmarks/roadmap.toml#L151-L161) | CPU and RTX 5090 replay of the first 14 molecular records against PySCF 2.15.1, including both ZnH₂ conventions |
+
+Under the evidence root above, open
+`cuda-higher-l-integrals/final/merge-b3bba8e56.jsonl`. The first line holds
+build commands and job references. Use the GPU retry for timings and read
+JSON by field name. The earlier filter assumed a fixed key order.
+
+From the product root, follow `regressions/scf/rhf/REFERENCE.md` under
+“Orbital g shells and RHF first derivatives” for pin regeneration, unit
+conversion and component limits. Build `regressions/scf/rhf/rhf_high_l.cpp`
+twice with HF enabled and link both clients to `atomiverse`. Use C++20 for
+CPU and CUDA C++20 for GPU (`-DCMAKE_CUDA_ARCHITECTURES=80`). The client
+selects CUDA via `__CUDACC__`. Linking the C++ build to a CUDA library
+alone still exercises CPU. Count Cartesian AOs for the 215-AO dense limit.
+
+With the CUDA extension loaded, run
+`python -m pytest -q python/tests/test_scf.py::TestRHF::test_basis_round_trip`.
+Check `RHF` and `CudaRHF` with `def2-TZVPPD` (nine spherical g functions)
+and `def2-TZVPPD-Cartesian` (15 Cartesian). ZnH₂ has 101 and 119 AOs
+respectively. The C++ Cartesian identifier is `BasisSet::Def2TZVPPDCartesian`.
