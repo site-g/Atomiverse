@@ -151,6 +151,20 @@ def test_missing_or_invalid_record_keeps_profile(bundle, capsys, data):
     assert report["profile"]["pass"]
 
 
+@pytest.mark.parametrize("cut", [1, 10])
+def test_truncated_export_keeps_parity_and_trace_diagnostics(bundle, capsys, cut):
+    for role in evidence.ROLES:
+        record(bundle, role, '{"energy":1}', status=124 if role == "export" else 0)
+    path = bundle / "raw.jsonl"
+    path.write_bytes(path.read_bytes()[:-cut])
+    report = assess(bundle, capsys, 1)
+    assert report["parity"]["pass"]
+    profile = report["profile"]
+    assert not profile["pass"]
+    assert "truncated record 4" in profile["error"]
+    assert profile["top"] and profile["device_busy"] == 115 / 545
+
+
 @pytest.mark.parametrize("failed", evidence.ROLES)
 def test_producer_failure_only_invalidates_its_section(bundle, capsys, failed):
     for role in evidence.ROLES:
