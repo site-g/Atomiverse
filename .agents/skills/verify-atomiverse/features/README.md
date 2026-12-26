@@ -148,3 +148,44 @@ With the CUDA extension loaded, run
 Check `RHF` and `CudaRHF` with `def2-TZVPPD` (nine spherical g functions)
 and `def2-TZVPPD-Cartesian` (15 Cartesian). ZnH₂ has 101 and 119 AOs
 respectively. The C++ Cartesian identifier is `BasisSet::Def2TZVPPDCartesian`.
+
+## Internal-coordinate minimization
+
+Resolve product paths in the clean product checkout. Read the separate
+`cpu` and `cuda` fields of
+[optimization.internal-coordinates](../../../../benchmarks/roadmap.toml#L794-L802).
+For the landed row use `git show ac651d473:benchmarks/roadmap.toml`.
+The public C++ path uses `Minimize::set_optimizer_ref` with
+`InternalCoordinates` on one rank with a fixed cell.
+
+Under the evidence root above, open
+`internal-coordinates/final/confirm-ac651d473.jsonl`. The `cpu` command
+covers the CPU suite and nine OpenMM minimizations. For RTX 5090 use
+`gpu-resume` for the three precision suites and FP64 replay, and the
+`verified` record for the six [Wilson controls](cuda-mutation.md).
+
+Use the [case instructions](../../../../regressions/minimizer/internal-coordinates/REFERENCE.md)
+for pin regeneration, input order and component tolerances. The FIRE
+launch hook omits these clients. In the product checkout, link the case's
+`cpu.cpp` as `verify_internal` and `cuda.cu` as `verify_cuda` against
+`atomiverse` in their respective FP64 builds. The archived commands reference disposable
+project include hooks. Enable MD for
+the CUDA unit test link. Run `ctest --test-dir "$gpu" -j 1 -R 'Wilson|InternalCoordinates\.' --no-tests=error`
+in each unpacked precision build.
+
+Feed the nine initial records on stdin to each minimization. Use both
+geometries per case for CUDA evaluation. Keep stderr for stop reasons and
+metrics. Set `ATV_LOG_LEVEL=off` only for the replay commands. Parse stdout
+by the stage names below so a timestamp cannot be read as a number.
+
+| Command | Input rows | Expected stages per row |
+| --- | ---: | --- |
+| `verify_internal` | 9 | `initial`, `minimum`, `replay` |
+| `verify_cuda` | 18 | `evaluate` |
+| `verify_cuda minimize` | 9 | `evaluate`, `minimum`, `replay` |
+| `verify_cuda host` | 9 | `evaluate`, `minimum`, `replay` |
+
+Require successful exits and complete records. Compare energies, forces
+including anchor reactions, and all six virial components to the pins.
+Compare device and host criteria at the first stop and resolve position
+differences modulo the 20 Å cell.

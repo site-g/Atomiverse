@@ -1,8 +1,8 @@
 # Wilson CUDA negative control
 
 Use [cuda_mutation.py](../cuda_mutation.py) with Python 3.12 on Linux.
-This check targets the internal-coordinates checkout at
-`614d130bc22658c7b395a1d20babe723186efa97`. It reads the clean checkout's
+This check was confirmed on the landed internal-coordinates revision
+`ac651d473a0b4e91415dd17c843d60ec8016c122`. It reads the clean checkout's
 current HEAD and records the revision. Review the pinned assertion locations
 if the tests move. The molecular reference remains in
 `regressions/minimizer/internal-coordinates/REFERENCE.md` on that checkout.
