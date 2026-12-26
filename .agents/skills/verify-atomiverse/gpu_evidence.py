@@ -52,17 +52,18 @@ def unique_fields(pairs):
 
 def measurements(case, stdout):
     if case == "fire-quadratic":
+        lines = stdout.splitlines()
         values = {}
         for budget in (4, 2**40):
             prefix = f"cap=0 budget={budget} moves=2 E="
-            lines = [line for line in stdout.splitlines() if line.startswith(prefix)]
-            if not lines or any(
-                line != prefix + "0.390625 reason=force_converged" for line in lines
-            ):
+            stops = {
+                line.removeprefix(prefix) for line in lines if line.startswith(prefix)
+            }
+            if stops != {"0.390625 reason=force_converged"}:
                 raise ValueError(
                     f"missing or incorrect FIRE checkpoint at budget {budget}"
                 )
-            values[str(budget)] = float(lines[0].split(" E=")[1].split()[0])
+            values[str(budget)] = float(stops.pop().split()[0])
         return values
     values = json.loads(stdout, object_pairs_hook=unique_fields)
     if not isinstance(values, dict) or not values or "" in values:
@@ -114,12 +115,12 @@ def read_records(path):
 
 def check_producers(records, roles, truncated):
     for role in roles:
-        if role in records:
-            row = records[role]
-            if type(row["status"]) is not int or row["status"] != 0:
-                raise ValueError(
-                    f"{role} producer exit {row['status']}: {row['stderr']}"
-                )
+        row = records.get(role)
+        if row is None:
+            continue
+        status = row["status"]
+        if type(status) is not int or status != 0:
+            raise ValueError(f"{role} producer exit {status}: {row['stderr']}")
     missing = set(roles) - records.keys()
     if missing:
         raise ValueError(truncated or f"missing producers {sorted(missing)}")
@@ -235,25 +236,19 @@ def main(argv=None):
         return 0
 
     window = dict(zip(("lo", "hi"), args.window)) if args.window else None
+    evidence_errors = (OSError, ValueError, KeyError, TypeError, OverflowError)
     report = {}
     records = None
     try:
         records, truncated = read_records(args.directory / "raw.jsonl")
         check_producers(records, PARITY_ROLES, truncated)
         report["parity"] = parity(records, args.require)
-    except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+    except evidence_errors as error:
         report["parity"] = {"pass": False, "error": f"raw.jsonl: {error}"}
 
     try:
         report["profile"] = profile(args.directory / "profile.sqlite", window)
-    except (
-        OSError,
-        sqlite3.Error,
-        ValueError,
-        KeyError,
-        TypeError,
-        OverflowError,
-    ) as error:
+    except (*evidence_errors, sqlite3.Error) as error:
         report["profile"] = {"pass": False, "error": f"profile.sqlite: {error}"}
 
     # SQLite statistics remain useful even when the export did not finish.
