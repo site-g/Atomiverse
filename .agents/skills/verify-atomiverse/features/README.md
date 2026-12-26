@@ -301,3 +301,43 @@ suites, build `test_app_cli_args`, `test_app_input_script` and
 Profile `md.const-pot-bo-cuda` with `nsys profile --cuda-graph-trace=node`
 to expose individual kernels. Save the SQLite trace for offline analysis.
 Use `md.const-pot-bo-cpu` for the matching CPU run.
+
+## Variable-cell relaxation (cuda-cell)
+
+At merge `75eac573f`, run `molci roadmap find "Variable-cell"` in the
+product checkout. Read CPU and CUDA state from the
+[iso, aniso and joint row](../../../../docs/roadmap/optimization.md#L23)
+(`optimization/variable-cell-iso-aniso-joint-atom-cell`). Triclinic relaxation
+has a separate row. See [benchmark coverage](../../../../benchmarks/roadmap.toml#L673-L700)
+for `cell-iso`, `cell-aniso` and `cell-joint`.
+
+The [public replay](../../../../regressions/minimizer/cell-relax/REFERENCE.md#public-fp64-replay)
+uses C++ `Minimize::set_optimizer` and `Minimize::run(frame, budget)` with
+`IsotropicCellRelax`, `AnisotropicCellRelax` and `JointIsotropicRelax`.
+Use C++ for CUDA. Python exposes the cell optimizers on CPU.
+For head `c56dfecd8`, see `.tack-autodev-evidence/atomiverse-finish/cuda-cell/final/confirm.jsonl`
+beside the verification worktree. The `cpu` record covers the CPU replay,
+`autodev-cuda-cell-cuda-confirm-c56df` covers CUDA and `parity` checks both.
+
+Build `regressions/minimizer/cell-relax/replay.cpp` as a standalone
+`cell_replay` linked to `atomiverse` with MINIMIZER, POTENTIALS and NEIGHBOR
+enabled. Use C++20 on CPU and CUDA C++20 with `CELL_CUDA` on GPU. Include
+the client in all three CUDA target lists. The FIRE launch targets omit it.
+On testbox a CUDA driver stub suffices for test discovery only. Use the
+CPU build for the device-free replay and benchmark.
+
+In each FP64 job set `build` to its configuration directory and `rows` to
+a distinct shared scratch file. Keep logging enabled and capture data rows
+from the product root.
+
+```bash
+set -o pipefail
+OMP_NUM_THREADS=1 "$build/cell_replay" | grep -E '^[a-z_]+ [0-9]+ ' > "$rows"
+```
+
+After the jobs, run `python3 -B regressions/minimizer/cell-relax/check.py < "$rows"`
+on each file. Require all 13 cases against OpenMM and analytic endpoints.
+Compare CPU and CUDA by case at 1e-9 relative per nonzero component.
+Require exact zeros, unchanged axes, stop counts and verdicts.
+For mixed and single run `"$build/cell_replay" --combined-only` on the GPU.
+The stop and NaN guard checks must end at step one even with a 2⁴⁰ budget.
