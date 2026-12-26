@@ -460,6 +460,15 @@ bool qualifies_mp_tensor(cpu::xc::XCType functional, int order,
 
 std::array<double, 6> pw_stress_fd_impl(const cpu::Frame& frame,
                                         const PW& method, double h) {
+    return pw_stress_fd_impl(
+        frame, h, [&](const cpu::Frame& sample, int lane, double step) {
+            return scf_energy_ry(sample, method, lane, step);
+        });
+}
+
+std::array<double, 6> pw_stress_fd_impl(
+    const cpu::Frame& frame, double h,
+    const std::function<double(const cpu::Frame&, int, double)>& energy_ry) {
     if (frame.nlocal() <= 0)
         throw std::invalid_argument("pw_stress_fd: frame has no atoms");
     if (frame.box.volume() <= 0)
@@ -487,8 +496,8 @@ std::array<double, 6> pw_stress_fd_impl(const cpu::Frame& frame,
         cpu::Frame fm = frame;
         apply_strain(fp, ep);
         apply_strain(fm, em);
-        const double ep_ry = scf_energy_ry(fp, method, v, h);
-        const double em_ry = scf_energy_ry(fm, method, v, -h);
+        const double ep_ry = energy_ry(fp, v, h);
+        const double em_ry = energy_ry(fm, v, -h);
         const double dE_dev = (ep_ry - em_ry) * ry_to_ev / (2.0 * h);
         // Mechanical / CP2K: σ = −(1/Ω) ∂E/∂ε (matches GPW cell relax).
         // Symmetric shear varies ε_ab and ε_ba together: its energy

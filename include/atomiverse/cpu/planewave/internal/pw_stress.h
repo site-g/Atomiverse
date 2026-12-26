@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 
 #include "atomiverse/cpu/frame/frame.h"
 #include "atomiverse/cpu/planewave/pw_solver.h"
@@ -60,6 +61,15 @@ std::array<double, 6> pw_stress_from_density(const cpu::Frame& frame,
 /// @param h Dimensionless strain step (default 2e-3).
 std::array<double, 6> pw_stress_fd_impl(const cpu::Frame& frame,
                                         const PW& method, double h = 2e-3);
+
+/// @brief Evaluate the same strain stencil with a backend's SCF energies.
+/// @param frame Unstrained geometry [Å].
+/// @param h Dimensionless strain step.
+/// @param energy_ry Converged energy [Ry] for a strained frame, lane and step.
+/// @return Mechanical stress [eV/Å³] in Voigt order.
+std::array<double, 6> pw_stress_fd_impl(
+    const cpu::Frame& frame, double h,
+    const std::function<double(const cpu::Frame&, int, double)>& energy_ry);
 
 } // namespace internal
 } // namespace pw

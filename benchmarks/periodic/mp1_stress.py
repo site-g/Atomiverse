@@ -78,7 +78,7 @@ def main():
         twins = {}
         requests = [("cpu", args.logs, mode) for mode in modes]
         if args.cuda_logs:
-            requests.extend(("cuda", args.cuda_logs, mode) for mode in modes if mode not in ("mpi", "fd"))
+            requests.extend(("cuda", args.cuda_logs, mode) for mode in modes if mode != "mpi")
         for backend, directory, mode in requests:
             result = {"case": name, "backend": backend, "mode": mode}
             try:

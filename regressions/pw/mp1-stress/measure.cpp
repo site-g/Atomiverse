@@ -4,9 +4,10 @@
 #include "atomiverse/cuda/planewave/pw_solver.cuh"
 #else
 #include "atomiverse/cpu/evaluate/evaluate.h"
-#include "atomiverse/cpu/planewave/internal/pw_setup.h"
 #include "atomiverse/cpu/planewave/pw_solver.h"
 #endif
+#include "atomiverse/cpu/planewave/internal/pw_setup.h"
+#include "atomiverse/cpu/planewave/internal/pw_stress.h"
 #include "atomiverse/cpu/planewave/qe_units.h"
 #include <cmath>
 #include <iomanip>
@@ -35,7 +36,9 @@ class StressReader : public cpu::Component {
     void launch(const cpu::LaunchContext&) override {}
 };
 
-void check_shells(const cpu::Frame& frame, const cpu::pw::PW& method,
+#endif
+
+void check_shells(const cpu::Frame& frame, const Method& method,
                   double strain) {
     using namespace cpu::pw::internal;
     PWSetup setup;
@@ -85,8 +88,6 @@ void check_shells(const cpu::Frame& frame, const cpu::pw::PW& method,
                 }
             }
 }
-
-#endif
 
 void measure(const std::string& id, const std::string& mode, int rank) {
     using Model = cpu::xc::XCType;
@@ -158,17 +159,26 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     method.tol = fd ? 1e-12 : fixed ? 1e-11 : 1e-9;
     method.mix_beta = spin ? .35 : .2;
     std::array<double, 6> stress{};
-#ifndef COMPARE_CUDA
     const double strain = spin ? 1e-7 : 1e-5;
     if (mode == "shells" || mode == "fd")
         check_shells(frame, method, strain);
     if (mode == "shells")
         return;
     if (mode == "fd") {
+#ifdef COMPARE_CUDA
+        stress = cpu::pw::internal::pw_stress_fd_impl(
+            frame, strain, [&](const cpu::Frame& sample, int, double) {
+                const auto& result = method.run(sample);
+                if (!result.converged || !std::isfinite(result.energy)
+                    || result.n_kpts != mesh * mesh * mesh
+                    || !(std::abs(result.n_elec_occ - (spin ? 3 : 8)) < 1e-8))
+                    throw std::runtime_error("invalid strained CUDA SCF");
+                return result.energy;
+            });
+#else
         stress = cpu::pw::pw_stress_fd(frame, method, strain);
-    } else
 #endif
-    {
+    } else {
         if (mode == "repeat") {
             const auto initial = method.run(frame);
             auto& x = frame.span(kAtom_x)[1];
@@ -229,9 +239,8 @@ int main(int argc, char** argv) {
         return 2;
     const std::string mode = argv[2];
     if (mode != "repeat" && mode != "combined" && mode != "rotate"
-        && mode != "stress"
+        && mode != "stress" && mode != "fd" && mode != "shells"
 #ifndef COMPARE_CUDA
-        && mode != "fd" && mode != "shells"
 #ifdef ATV_HAS_MPI
         && mode != "mpi"
 #endif

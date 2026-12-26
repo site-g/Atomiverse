@@ -1,3 +1,6 @@
+import json
+import sys
+
 import pytest
 
 from benchmarks.periodic import mp1_stress
@@ -48,3 +51,15 @@ def test_compare_rotated_twin_uses_already_rotated_cpu_components():
     values = [1, 0, 0, 2, 3, 1, 6, 4, 5, 8, 9, 7]
     assert mp1_stress.compare(values, "rotate", 1, [1, 2, 3, 4, 5, 6], [[7, 8, 9]])["ok"]
     assert mp1_stress.compare(values, "rotate", 1, values[3:9], [values[9:]], twin=True)["ok"]
+
+
+def test_main_requires_both_cuda_strain_controls(tmp_path, monkeypatch, capsys):
+    cpu, cuda = tmp_path / "cpu", tmp_path / "cuda"
+    cpu.mkdir()
+    cuda.mkdir()
+    monkeypatch.setattr(sys, "argv", ["mp1_stress", str(cpu), "--cuda-logs", str(cuda)])
+    assert mp1_stress.main() == 1
+    rows = map(json.loads, capsys.readouterr().out.splitlines())
+    missing = {row["case"] for row in rows if row["backend"] == "cuda"
+               and row["mode"] == "fd" and not row["ok"] and ".fd" in row["error"]}
+    assert missing == {"si2-rks-pbesol-full", "h3-uks-pbe-gamma"}

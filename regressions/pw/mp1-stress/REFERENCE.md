@@ -71,7 +71,9 @@ Run `python3 benchmarks/periodic/mp1_stress.py "$JOB" --pins "$JOB/pins.jsonl"`.
 
 Build the same client as CUDA C++20 with `COMPARE_CUDA` defined for the
 second backend. Add `--cuda-logs DIR` with the same filenames in a
-separate directory, excluding the CPU-only `.mpi` and `.fd` controls.
+separate directory, excluding only the CPU `.mpi` control. Run `fd` on both
+backends for the two control decks. Each uses the same strain stencil and
+shell checks, with its own backend solving all twelve strained cells.
 For each CUDA request the `cpu_twin` comparison uses the matching CPU mode
 and orientation. The limit for each FP64 energy, force and stress component
 is 1e-9 times the absolute CPU value, including exact agreement at zero. A driver must
