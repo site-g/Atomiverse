@@ -93,37 +93,44 @@ def read_records(path):
             role = row["role"]
             if role not in ROLES or role in records:
                 raise ValueError(f"unknown or duplicate role {role}")
-            if not all(
-                isinstance(row[k], str) and row[k] for k in ("case", "revision")
-            ) or not (
-                isinstance(row["argv"], list)
-                and row["argv"]
-                and all(isinstance(arg, str) for arg in row["argv"])
-                and isinstance(row["stdout"], str)
-                and isinstance(row["stderr"], str)
-            ):
-                raise ValueError(f"incomplete {role} record")
-            if row["precision"] != "double":
-                raise ValueError(f"{role} needs its own precision gate")
             records[role] = row
-    if len({(r["case"], r["revision"]) for r in records.values()}) > 1:
-        raise ValueError("case or revision mismatch")
     if truncated and len(records) == len(ROLES):
         raise ValueError(truncated)
     return records, truncated
 
 
 def check_producers(records, roles, truncated):
+    errors = []
+    missing = set(roles) - records.keys()
     for role in roles:
         row = records.get(role)
         if row is None:
             continue
+        if not all(
+            isinstance(row.get(k), str) and row[k] for k in ("case", "revision")
+        ) or not (
+            isinstance(row.get("argv"), list)
+            and row["argv"]
+            and all(isinstance(arg, str) for arg in row["argv"])
+            and isinstance(row.get("stdout"), str)
+            and isinstance(row.get("stderr"), str)
+            and "status" in row
+        ):
+            errors.append(f"incomplete {role} record")
+            continue
+        if row.get("precision") != "double":
+            errors.append(f"{role} needs its own precision gate")
         status = row["status"]
         if type(status) is not int or status != 0:
-            raise ValueError(f"{role} producer exit {status}: {row['stderr']}")
-    missing = set(roles) - records.keys()
+            errors.append(f"{role} producer exit {status}: {row['stderr']}")
     if missing:
-        raise ValueError(truncated or f"missing producers {sorted(missing)}")
+        errors.append(truncated or f"missing producers {sorted(missing)}")
+    if errors:
+        raise ValueError("; ".join(errors))
+    identities = {(records[k]["case"], records[k]["revision"]) for k in roles}
+    if len(identities) != 1:
+        raise ValueError("case or revision mismatch")
+    return identities.pop()
 
 
 def parity(records, required):
@@ -239,9 +246,10 @@ def main(argv=None):
     evidence_errors = (OSError, ValueError, KeyError, TypeError, OverflowError)
     report = {}
     records = None
+    parity_identity = None
     try:
         records, truncated = read_records(args.directory / "raw.jsonl")
-        check_producers(records, PARITY_ROLES, truncated)
+        parity_identity = check_producers(records, PARITY_ROLES, truncated)
         report["parity"] = parity(records, args.require)
     except evidence_errors as error:
         report["parity"] = {"pass": False, "error": f"raw.jsonl: {error}"}
@@ -254,7 +262,9 @@ def main(argv=None):
     # SQLite statistics remain useful even when the export did not finish.
     if records:
         try:
-            check_producers(records, PROFILE_ROLES, truncated)
+            profile_identity = check_producers(records, PROFILE_ROLES, truncated)
+            if parity_identity and parity_identity != profile_identity:
+                raise ValueError("case or revision mismatch")
         except (ValueError, KeyError, TypeError) as error:
             report["profile"].update({"pass": False, "error": f"raw.jsonl: {error}"})
     print(json.dumps(report))
