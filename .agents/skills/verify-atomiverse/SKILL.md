@@ -1,6 +1,6 @@
 ---
 name: verify-atomiverse
-description: Verify Atomiverse CPU and CUDA behavior through public drivers and charge fits. Use for constrained constant-potential electrodes, minimizer control, MK and CHELPG ESP fitting, weighted CHARMM 1–4 interactions, open-shell UMP2 energies, spin-conserving UHF TDA, or through-g RHF integrals and gradients.
+description: Verify Atomiverse CPU and CUDA behavior through public drivers and charge fits. Use for constrained constant-potential electrodes, minimizer control, MK and CHELPG ESP fitting, weighted CHARMM 1–4 interactions, open-shell UMP2 energies, spin-conserving UHF TDA, through-g RHF integrals and gradients, damped Coulomb, Gaussian Hirshfeld charges or canonical Monte Carlo.
 ---
 
 # Verify Atomiverse
@@ -8,22 +8,22 @@ description: Verify Atomiverse CPU and CUDA behavior through public drivers and 
 Read the [feature map](features/README.md) and the selected case's REFERENCE.md
 before measuring. The following Bash session proves FIRE on CPU. Each client
 builds a fresh Frame from embedded inputs and exits. Independent runs can
-share a checkout with separate output and build paths. No server is involved.
+share a checkout. Reuse each configuration serially. No server is involved.
 
 ## Launch
 
-Start at the clean verification worktree root in Bash with CMake, Ninja,
+Start in a testbox job at the clean verification worktree root in Bash with CMake, Ninja,
 a C++20 compiler, OpenBLAS, jq and the shared offline dependencies.
 Run the CPU blocks in order in one shell. The build log stays in scratch.
-A successful launch links all three clients. This local build is for the CPU
-verifier only. Run item builds through the assigned testbox slot.
+A successful launch links all three clients. These targets cover minimizers
+only. For other cases use the product checkout and the feature map’s build flags and targets.
 
 ```bash
 set -euo pipefail
 skill="$PWD/.agents/skills/verify-atomiverse"
 base=/mdata/lijichen/molcrafts/atv-wt/.tack-autodev-evidence/atomiverse-finish/verifier
-mkdir -p "$base" /tmp/tack-work/atomiverse-unfinished-branches/verifier
-build=$(mktemp -d /tmp/tack-work/atomiverse-unfinished-branches/verifier/cpu-XXXXXXXX)
+build=/tmp/tack-work/atomiverse-unfinished-branches/verifier/cpu
+mkdir -p "$base" "$build"
 deps=/mdata/lijichen/molcrafts/Atomiverse/.tack/deps
 flags=(-DATV_BUILD_MINIMIZER=ON -DATV_BUILD_MD=OFF -DATV_BUILD_MC=OFF
        -DATV_BUILD_VIB=OFF -DATV_BUILD_PATH=OFF -DATV_BUILD_SEMIEMPIRICAL=OFF
@@ -66,7 +66,7 @@ output. Resolve input.json and REFERENCE.md from the recorded case at that
 revision. For another feature substitute its target, case and log.
 
 ```bash
-evidence="$base/${build##*/}.jsonl"
+evidence=$(mktemp "$base/cpu-XXXXXXXX.jsonl")
 jq -cn --arg commit "$(git rev-parse HEAD)" --rawfile doctor "$build/doctor.log" \
   --rawfile output "$build/fire.log" --arg command "OMP_NUM_THREADS=2 $build/verify_fire" \
   '{commit:$commit,backend:"cpu",case:"regressions/minimizer/fire-quadratic",
@@ -75,11 +75,9 @@ jq -cn --arg commit "$(git rev-parse HEAD)" --rawfile doctor "$build/doctor.log"
 
 ## Cleanup
 
-Remove only this run's temporary build and check the retained record.
+Keep testbox builds for subsequent steps. Tack removes them at item end.
 
 ```bash
-[[ $build == /tmp/tack-work/atomiverse-unfinished-branches/verifier/cpu-???????? ]]
-rm -rf -- "$build"
 jq -e '.output | length > 0' "$evidence"
 printf '%s\n' "$evidence"
 ```
@@ -98,7 +96,7 @@ variables in the testbox build command, with the skill available at
 `$skill`. Stage the archive under the main checkout's shared scratch.
 
 ```bash
-gpu="${build/cpu-/cuda-}"
+gpu="${build%/*}/double"
 stage="/mdata/lijichen/molcrafts/Atomiverse/.tack/tmp/verifier/${gpu##*/}"
 mkdir -p "$stage"
 "$deps/cuda_build.sh" "$PWD" "$gpu" "$stage/clients.tar" \
@@ -114,7 +112,7 @@ Run this block in the job output directory.
 (
 set -euo pipefail
 gpu=$(cat "$stage/gpu-path")
-[[ $gpu == /tmp/tack-work/atomiverse-unfinished-branches/verifier/cuda-???????? ]]
+[[ $gpu == /tmp/tack-work/atomiverse-unfinished-branches/verifier/double ]]
 test ! -e "$gpu"
 trap 'rm -rf -- "$gpu"' EXIT
 tar -xf "$stage/clients.tar" -C /
@@ -133,11 +131,9 @@ Check FP64 energies, forces and virials componentwise at 1e-9 relative,
 with exact zeros. Resident control also needs a device loop review and
 checks of custom criteria, rollback and the first stop index.
 
-After the job exits and evidence is saved, clean up on testbox.
+After saving evidence, remove only the shared transfer files on testbox.
 
 ```bash
-[[ $gpu == /tmp/tack-work/atomiverse-unfinished-branches/verifier/cuda-???????? ]]
-rm -rf -- "$gpu"
-rm -- "$stage/clients.tar" "$stage/gpu-path"
+rm -- "$stage/clients.tar" "$stage/clients.tar.tests" "$stage/gpu-path"
 rmdir "$stage"
 ```

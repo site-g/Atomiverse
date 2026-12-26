@@ -341,3 +341,58 @@ Compare CPU and CUDA by case at 1e-9 relative per nonzero component.
 Require exact zeros, unchanged axes, stop counts and verdicts.
 For mixed and single run `"$build/cell_replay" --combined-only` on the GPU.
 The stop and NaN guard checks must end at step one even with a 2⁴⁰ budget.
+
+## Damped Coulomb, Hirshfeld charges and canonical Monte Carlo
+
+Resolve the links in the product checkout on dev (checked at `651f909cc`).
+Read the CPU and CUDA columns of each method row for availability.
+The benchmark links track coverage separately. Confirmation paths below
+are relative to `.tack-autodev-evidence/atomiverse-finish/` beside this worktree.
+Each file records the commands for both backends at the indicated head.
+
+| Feature and CPU/CUDA rows | Benchmark coverage | CPU and CUDA confirmation |
+| --- | --- | --- |
+| [DSF and Wolf](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/force-fields.md#L110-L111) | [Coulomb](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L54-L72) | `0b8f711bc` · `damped-coulomb/final/confirm-0b8f711bc.jsonl` |
+| [Gaussian Hirshfeld](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/multiscale.md#L17) | [Stockholder charges](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L804-L811) | `9e4818814` · `hirshfeld/final/confirm.jsonl` |
+| [NVT translations and rollback](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/sampling.md#L14-L15) | [NVT and transactions](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L813-L831) | `4f748500a` · `cuda-mc/final/confirmation.jsonl` |
+
+Use each case's client targets in place of the minimizer targets.
+On testbox the driver stub in `/tmp/atv-nogpu` is for CUDA test discovery
+with `ctest -N` only. Run CPU clients from the CPU build. Run CUDA clients
+on the device and assess the retained output offline.
+
+### Damped Coulomb
+
+Use the [replay.cmake instructions](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/forcefield/damped-coulomb/REFERENCE.md#public-replay)
+for `PairCoulDSF` and `PairCoulWolf` through `Evaluate::run(frame)`.
+Run `"$build/damped_replay"` on CPU and `"$build/damped_replay_cuda"` in
+FP64 on CUDA. Keep logging enabled. Preserve raw output and separate
+startup warnings from JSON objects before parsing. Require 68 distinct
+(style, alpha, case) keys matching the LAMMPS 20250722 pins on each backend.
+Compare energy, every force and virial component against the pins and
+between backends. Removing self energy must break the comparison.
+
+### Gaussian Hirshfeld charges
+
+Link [check.cpp](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/multiscale/hirshfeld/REFERENCE.md#public-replay)
+as `check_hirshfeld` against `atomiverse` with HF enabled and CUDA architecture
+80 for the GPU build. Run `OMP_NUM_THREADS=8 "$build/check_hirshfeld"`.
+The C++20 client calls `ATV::cpu::hirshfeld_charge(frame, grid, beta)`
+and adds `ATV::cuda::hirshfeld_charge` under `ATV_HAS_CUDA`. Both use FP64
+for this calculation in all storage modes. Check all seven fixtures
+including PySCF 2.15.1. The denominator controls must fail both charge
+and conservation checks. Record cold CUDA startup separately from warm
+rechecks if discovery or first execution times out.
+
+### Canonical translations and rollback
+
+Link [nvt.cpp](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/mc/metropolis/nvt_transaction/REFERENCE.md)
+as `verify_nvt` against `atomiverse` with MC, EVALUATE, NEIGHBOR and POTENTIALS.
+For CUDA compile it as CUDA C++20 with `NVT_CUDA` and include `replay_trace.cu`.
+Run `"$build/verify_nvt"` on CPU and FP64 CUDA. Check both `cpu::mc::MC::run`
+and `cuda::mc::MC::run` against the decision stream from the LAMMPS pins.
+Check every trial in the 200,000-trial chain and the 32-trial 17-dimer case.
+Rejecting every move must fail at the first required commit. Use Evaluate
+on a copy for boundary forces and virial and compare by tag.
+Run `"$build/verify_nvt" --rebuild` in each CUDA precision to check rollback
+after a neighbor rebuild and the final reader sample on continuation.
