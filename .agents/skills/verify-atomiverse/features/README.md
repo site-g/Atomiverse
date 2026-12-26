@@ -224,3 +224,40 @@ MP1 check to exit 1 with `no analytic final state`. A link failure proves nothin
 Under `.tack-autodev-evidence/atomiverse-finish/pw-analytic-stress-cpu-empty-spin/`
 beside the verification worktree, see `final/confirm.jsonl` for the merged
 head and `verify-fe244da82.jsonl` for the earlier independent replay.
+
+## Spin-conserving UHF TDA
+
+Read the [excited-states roadmap](../../../../docs/roadmap/excited-states.md)
+row **Spin-conserving CIS / TDA (UHF)** in the product checkout at merge
+`b25bac1ba`. The verification checkout predates that row. The
+[benchmark catalog](../../../../benchmarks/roadmap.toml) entry
+`excited-states.uhf-tda` tracks adapter coverage separately.
+
+Both backends support up to 512 singles. See
+`.tack-autodev-evidence/atomiverse-finish/uhf-tda/final/confirm.jsonl`
+beside the verification worktree for the confirmation of `fe96a07d9`.
+
+| Backend | Verified behavior | Evidence steps |
+| --- | --- | --- |
+| CPU | All 30 triplet O₂ and 22 doublet H₂O⁺ roots matched PySCF 2.15.1. The wrong-exchange control failed as intended. | `pins`, `cpucheck` |
+| CUDA | RTX 5090 double, mixed and single replays passed on both molecules. The duplicate-vector control detected unit overlap. | `gpu`, `compare` |
+
+In the product checkout, follow the pin commands and checks in
+`regressions/scf/tddft/REFERENCE.md` under “Spin-conserving UHF TDA”.
+With `-DATV_BUILD_HF=ON`, link `regressions/scf/tddft/uhf-tda.cpp` as
+`replay` against `atomiverse` using C++20. For CUDA compile that source
+as CUDA C++20 with `--expt-relaxed-constexpr` and architecture 80.
+Run `./replay o2` and `./replay water` from the executable directory.
+The client calls `UHF::run(frame)`, then `TDA<UHF>::run(n_states)` and
+`amplitudes()`. CUDA prints six device lines before the CPU record.
+
+Use the client's coordinate precision for both solves and the diagnostic
+overlap matrix. Single mode rounds coordinates to float. Keep the PySCF
+pins unchanged. Compare degenerate groups by summed strengths and aligned
+spin subspaces. The separate orbital diagnostic supplies the projector
+and principal-angle checks. Use the absolute strength bound only for
+the groups marked forbidden by negative sizes.
+
+The registered case in `benchmarks/perf/scf/uhf_tda.h` uses one water
+cation. The 32-hydrogen, 511-single profile in `uhf-tda/head.jsonl` used
+a separate client. These runs cannot substitute for one another.
