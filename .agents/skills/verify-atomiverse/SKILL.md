@@ -97,11 +97,14 @@ a successful exit and a complete, valid manifest publish the requested file.
 On failure inspect the three sidecars and retry with a new prefix.
 
 ```bash
+cat > "$E/commands" <<'BASH'
 pins=regressions/forcefield/radial/REFERENCE.md
 grep -E '^\{"(wca|morse|yukawa)":' "$pins" > "$E/lammps.jsonl"
 style=wca
 python3 -B "$S/records.py" dimer "$E/$style.json" --run "${py[@]}" "$S/dimer.py" cpu "$style"
 "$S/check.py" "$style" "$E/lammps.jsonl" "$E/$style.json" | tee "$E/$style-errors.json"
+BASH
+source "$E/commands"
 ```
 
 ## Evidence
@@ -110,9 +113,15 @@ Record the verifier revision separately from the wheel hashes. Keep the
 pin, array, component errors and doctor report. Check that a Morse array
 fails specifically at the WCA tolerance.
 
+Drive saves the Bash commands it runs. To replay after cleanup, run Launch
+and Doctor again from the same revision, then run
+`source /path/to/original/run/commands` instead of Drive. The quoted
+here-document reads `S`, the wheel environment in `py` and the fresh evidence
+directory `E` at replay time. Compare the two `wheels.sha256` files before
+comparing results.
+
 ```bash
 git rev-parse HEAD > "$E/verifier-commit"
-printf '%s\n' 'records.py dimer wca.json --run python3 -B dimer.py cpu wca' 'check.py wca lammps.jsonl wca.json' > "$E/commands"
 python3 -B "$S/records.py" dimer "$E/control.json" --run "${py[@]}" "$S/dimer.py" cpu morse
 if "$S/check.py" wca "$E/lammps.jsonl" "$E/control.json" > "$E/control.log" 2>&1; then
   exit 1
