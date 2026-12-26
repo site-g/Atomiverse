@@ -20,7 +20,7 @@ Keep algorithm availability separate from device residency.
 Use the [Launch and Doctor instructions](../SKILL.md) first. CUDA commands
 assume the unpacked job environment. All cases use metal units and FP64.
 
-## ESP fitting and weighted CHARMM
+## ESP fitting, weighted CHARMM and open-shell UMP2
 
 Use the product checkout for the paths below. The links point to the sibling
 `decisions` worktree because the verification checkout predates these cases.
@@ -31,6 +31,7 @@ The verification records cover CPU and RTX 5090 at the indicated feature heads.
 | --- | --- | --- |
 | esp-fit | [mk](../../../../../decisions/benchmarks/roadmap.toml#L745-L752) and [chelpg](../../../../../decisions/benchmarks/roadmap.toml#L755-L762) | [PySCF water replay](../../../../../decisions/regressions/scf/properties/REFERENCE.md#water-esp-replay-with-pyscf-2151) · `esp-fit/verify-a328774b98.jsonl` |
 | charmm-weighted-14 | [forcefield.charmm-weighted-14](../../../../../decisions/benchmarks/roadmap.toml#L34-L41) | [LAMMPS replay](../../../../../decisions/regressions/forcefield/charmm-weighted-14/REFERENCE.md#weighted-replay) · `charmm-weighted-14/verify-fe234d060/evidence.jsonl` |
+| cuda-ump2 | No UMP2 entry. The [RMP2 row](../../../../../decisions/benchmarks/roadmap.toml#L95-L105) covers restricted references only. See the [UMP2 method row for CPU and CUDA](../../../../../decisions/docs/roadmap/post-hf.md#L17). | [PySCF spin channels](../../../../../decisions/regressions/scf/mp2/REFERENCE.md#open-shell-ump2-spin-channels) · `cuda-ump2/final/merge-7707f6f3d.jsonl` (CPU `cpu2`, CUDA `gpu`) |
 
 Resolve run records under `.tack-autodev-evidence/atomiverse-approved-decisions/`
 beside the two worktrees. Use the case-specific build instructions below.
@@ -73,6 +74,32 @@ with `/oracle/lib/python3.12/site-packages` on `PYTHONPATH` and
 `/oracle/lib` first on `LD_LIBRARY_PATH`. Check that `lammps.lammps()`
 starts and reports 20250722 before timing. The mounted interpreter failed
 to launch. See `commands` beside the CHARMM evidence for the working retry.
+
+### Open-shell UMP2 energies
+
+Build [ump2-open-shell.cpp](../../../../../decisions/regressions/scf/mp2/ump2-open-shell.cpp)
+as a standalone C++20 executable linked to `atomiverse` with
+`-DATV_BUILD_HF=ON`. For CUDA use CUDA C++20, `--expt-relaxed-constexpr`
+and `-DCMAKE_CUDA_ARCHITECTURES=80`. Include the [CUDA tutorial](../../../../../decisions/docs/tutorial/methods/scf-mp2.md#cuda-open-shell-mp2) target
+only when CUDA is enabled. A CPU build can also report double precision
+and will fail to link the tutorial. Check dependencies with
+`ldd ./ump2_open_shell` and run `./ump2_open_shell` from each build directory.
+Require exit zero on CPU and in all three CUDA modes.
+
+The client calls `MP2<UHF>{uhf}.run(frame, initial)` and
+`ATV::cuda::scf::MP2{device}.run(device_input, initial)`. Preserve the
+ROHF seed for O₂, common UHF spin densities for OH and default guess for
+H₂O⁺. Each backend solves UHF independently. In single precision the client
+rounds both input geometries once. Follow both sets of PySCF commands and
+the five energy checks in the linked case, including the OH symmetry zero,
+additivity and Frame conversion. The exchange-sign control must fail on
+same-spin energy. The GPU trace separates inherited UHF convergence polling
+from the MP2 transform.
+
+For paired timing use `bin/atv_perf run --case scf.ump2 --variant warm --size 13 --threads 2 --warmup 1 --repeats 3 --json perf.json`.
+For the separate PySCF timing comparison, start UHF with
+`hf.kernel(dm0=hf.get_init_guess(key="1e"))` to select the same solution.
+Keep the molecular pin commands unchanged.
 
 ## Wilson CUDA negative control
 
