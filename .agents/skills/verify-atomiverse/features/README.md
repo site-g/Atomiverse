@@ -261,3 +261,43 @@ the groups marked forbidden by negative sizes.
 The registered case in `benchmarks/perf/scf/uhf_tda.h` uses one water
 cation. The 32-hydrogen, 511-single profile in `uhf-tda/head.jsonl` used
 a separate client. These runs cannot substitute for one another.
+
+## Constrained constant-potential electrodes
+
+`cuda-const-pot-bo` was verified at `4999a6cc1` and handed over for integration.
+Read the [electrode roadmap](../../../../docs/roadmap/electrodes.md) at the
+revision under review for backend availability. The five rows cover BO
+Cholesky, per-electrode Ψ and η, constant charge, electroneutrality, and
+electrode forces and charging work. Check [benchmark coverage](../../../../benchmarks/roadmap.toml)
+separately under `electrodes.*`.
+
+At that head, CPU and RTX 5090 FP64 each passed all 24 public MD records
+against the closed form and passed direct parity. The CPU MPI halo check
+also passed. See `cuda-const-pot-bo/verify-4999a6cc.jsonl` under
+`.tack-autodev-evidence/atomiverse-finish/` beside the verification worktree.
+
+In the feature checkout, follow “Constrained Gaussian BO minimum through MD”
+in `regressions/md/constant-potential/REFERENCE.md`. Use its standalone
+`verify_bo` project include with `-DATV_BUILD_MD=ON`. The minimizer
+include in this skill does not define that target. Define `BO_CUDA` only
+for the FP64 CUDA client. Both clients register the solve on
+`md::Phase::pre_force` at order −50 before calling `MD::run`. Keep the
+pressure request on CUDA so the virial is available at initialization.
+
+Save each client's stdout separately. From the feature checkout root,
+pass CPU first and CUDA second. A single file checks the pins alone.
+Expect 24 distinct records per backend across six controls, two step
+counts and two force modes.
+
+```bash
+python3 -B regressions/md/constant-potential/check_const_pot_bo.py cpu.out cuda.out
+```
+
+The reversed potential, omitted neutrality and late solve controls must
+each fail the checker independently. If affected tests include the application
+suites, build `test_app_cli_args`, `test_app_input_script` and
+`test_app_interpreter_locator` alongside `atv_tests`.
+
+Profile `md.const-pot-bo-cuda` with `nsys profile --cuda-graph-trace=node`
+to expose individual kernels. Save the SQLite trace for offline analysis.
+Use `md.const-pot-bo-cpu` for the matching CPU run.
