@@ -199,7 +199,8 @@ checks for every replay. Transport validation alone cannot verify accuracy.
 
 The decoder preserves emission order and JSON spelling. The `.native` sidecar
 keeps every byte outside each JSON value, including line separators. Records
-must fit on a single logical line. Unknown brackets, malformed records and
-missing or repeated identities stop replay. Never guess how to join a token
+must fit on a single logical line. Unknown brackets (including stray `]` or
+`}`), malformed records and missing or repeated identities stop replay.
+Never guess how to join a token
 interrupted by logging. If inserted bytes still form a valid value, syntax
 cannot reveal the change. Require independent evidence or capture again.

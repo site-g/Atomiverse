@@ -9,7 +9,6 @@ from pathlib import Path
 
 from records import MANIFESTS, capture, separate
 
-
 FIRST = b'{"id":"b}{[","actual":[1.20e-3]}'
 SECOND = b'{"id":"a","actual":[-5]}'
 MANIFEST = (("id",), {("a",): ("actual", 1), ("b}{[",): ("actual", 1)})
@@ -43,6 +42,7 @@ class Records(unittest.TestCase):
             (FIRST, "missing"),
             (FIRST + FIRST, "duplicate record"),
             (FIRST + SECOND + b"{", "line 1"),
+            (FIRST + SECOND + b"}", "line 1"),
             (FIRST + SECOND[:-1], "line 1"),
             (FIRST + SECOND.replace(b"-5", b"-Timing [md]5"), "line 1"),
             (FIRST + SECOND.replace(b'"a"', b'"other"'), "unexpected"),
@@ -57,6 +57,16 @@ class Records(unittest.TestCase):
         ]:
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, reason):
                 separate(io.BytesIO(bad), io.BytesIO(), MANIFEST, io.BytesIO())
+
+    def test_unmatched_array_close_prevents_publication(self):
+        for bad in (DIMER.rstrip() + b"]\n", DIMER + DIMER[1:]):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as directory:
+                archive = Path(directory) / "archive"
+                archive.write_bytes(bad)
+                destination = Path(directory) / "result"
+                with self.assertRaisesRegex(ValueError, "line .*column"):
+                    capture(destination, MANIFESTS["dimer"], archive=archive)
+                self.assertFalse(destination.exists())
 
     def test_strict_lines(self):
         for data in (

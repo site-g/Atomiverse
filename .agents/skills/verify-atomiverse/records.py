@@ -26,7 +26,7 @@ DECODER = json.JSONDecoder(object_pairs_hook=unique_keys, parse_constant=number)
 # Consume only known non-JSON brackets. Unknown candidates must decode or fail.
 BOUNDARY = re.compile(
     r"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\]|"
-    r"\x1b\[[0-?]*[ -/]*[@-~]|\[(?:md|info|warning|error|debug)\]|[\[{]"
+    r"\x1b\[[0-?]*[ -/]*[@-~]|\[(?:md|info|warning|error|debug)\]|[\[\]{}]"
 )
 ROUTES = list(product(("Evaluate", "MD"), ("cpu", "cuda")))
 RADIAL = (
