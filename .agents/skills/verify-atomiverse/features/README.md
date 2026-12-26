@@ -192,19 +192,20 @@ differences modulo the 20 Å cell.
 
 ## Plane-wave stress with an initially empty minority
 
-For `pw-analytic-stress-cpu-empty-spin`, read the [DFT roadmap](../../../../docs/roadmap/dft.md)
-at integration merge `6d8d97c01`. The broader checklist remains open.
+For `speed-pw-empty-spin-stress`, read the [DFT roadmap](../../../../docs/roadmap/dft.md)
+under `pw-analytic-stress-cpu-empty-spin`. The broader checklist remains open.
 The [periodic PW benchmark](../../../../benchmarks/roadmap.toml) entry
 `dft.pw.periodic` covers different decks.
 
 | Backend | Scope and evidence |
 | --- | --- |
-| CPU | Verified analytic LSDA stress at Γ and 2×2×2 for fixed, Fermi–Dirac, Gaussian and MP1 filling. Nine archived and nine regenerated QE 7.6 comparisons passed at `d8369ee99`. |
+| CPU | Verified analytic LSDA stress at Γ and 2×2×2 for fixed, Fermi–Dirac, Gaussian and MP1 filling. Nine archived and nine regenerated QE 7.6 comparisons passed with compact orbital FFTs at `69f5dd8f0`. |
 | CUDA | Analytic empty-seed stress remains open. CUDA MP stress uses numerical strain. This CPU replay provides no device evidence. |
 
 Use the product checkout at the merged revision for
 `regressions/pw/empty-spin/REFERENCE.md`. On testbox build `atv_tests empty_probe`
-with PW enabled and CUDA off. Filter units with `PwFinalState|PwStress`.
+with PW enabled, CUDA off and `affected`. For a focused rerun use
+`PwFinalState|PwStress|DensityBuilder`.
 The minimizer targets above omit this client. Link `probe.cpp` as C++20
 against `atomiverse`. It calls `ATV::cpu::pw::PW::stress` and `forces`
 on separate inputs and checks the analytic final state.
@@ -221,9 +222,11 @@ Keep the object containing `main` from `probe.cpp` when relinking with the
 mutated stress object before the static library. Require the .025 Ry Γ
 MP1 check to exit 1 with `no analytic final state`. A link failure proves nothing.
 
-Under `.tack-autodev-evidence/atomiverse-finish/pw-analytic-stress-cpu-empty-spin/`
-beside the verification worktree, see `final/confirm.jsonl` for the merged
-head and `verify-fe244da82.jsonl` for the earlier independent replay.
+See `speed-pw-empty-spin-stress/final/confirm-69f5dd8f0.jsonl` under
+`.tack-autodev-evidence/atomiverse-finish/` beside the verification worktree.
+Use `verify-0af7a11a7.jsonl` in the same item for the independent replay.
+Keep H8 and H16 timing cells separate from the nine accuracy decks. Both
+showed energy discrepancies against QE that also occurred on dev.
 
 ## Spin-conserving UHF TDA
 
@@ -465,3 +468,58 @@ python3 -B tools/metalwalls_oracle/inputs/metalwalls/pim-induced-dipole-bulk/clo
 Check metal-unit `Evaluate::run` and four-step `MD::run`, including
 the induced moments and fixed-point residual. Keep the archived
 MetalWalls and closed-form checks separate from disordered bulk timing.
+
+## Restricted CCSD energy
+
+Read the CCSD row in [Post-HF](../../../../docs/roadmap/post-hf.md) and
+`regressions/scf/coupled-cluster/REFERENCE.md` at `614520ce1`.
+[Benchmark coverage](../../../../benchmarks/roadmap.toml) uses `post-hf.rccsd.energy`.
+
+| Backend | Verified scope |
+| --- | --- |
+| CPU | `cpu::scf::CCSD<Rhf>::run` passed Jacobi and DIIS for H₂ and water against PySCF 2.15.1, plus helium with zero virtual orbitals. |
+| CUDA | Partial. Standalone `cuda::scf::CCSD{mf}.run(frame)` passed the same energy cases with unshifted all-electron RHF. Frozen orbitals are rejected. |
+
+Enable HF and link `regressions/scf/coupled-cluster/ccsd-cuda.cpp` against
+`atomiverse` as C++20. For CUDA use CUDA C++20, architecture 80 and CUDA
+12.4 or later for conditional graphs. The confirmation called the scratch
+target `verify_ccsd` without arguments. The minimizer include does not
+define it. Check the exit status after both backend comparisons, amplitude
+stopping and iteration-limit checks. The result uses Hartree and the mutable
+Frame stores total energy in eV.
+
+Regenerate each pin with `geom=h2` and then `geom=water` in the PySCF environment.
+
+```bash
+python tools/pyscf_oracle/pin_scf.py ccsd --geom "$geom" --basis sto-3g --cart --charge 0 --spin 0 --conv-tol 1e-12
+```
+
+See `cuda-ccsd/final/confirm.jsonl` under `.tack-autodev-evidence/atomiverse-finish/` for the
+CPU and CUDA commands and `cuda-ccsd/verification.jsonl` for the earlier exchange control at `8a18a27b6`.
+
+## Langevin and electric field under rRESPA
+
+Read the rRESPA row in [Molecular dynamics](../../../../docs/roadmap/molecular-dynamics.md)
+and `regressions/md/respa-fixes/REFERENCE.md` at `af1cc8c62`.
+
+| Backend | Verified scope |
+| --- | --- |
+| CPU | Partial, single rank. `MD.set_respa(loop, levels)` supports outer-level translational Langevin and constant field. |
+| CUDA | Partial, single GPU. The same placement rules and continued trajectories passed all 40 LAMMPS 20250722 pins and FP64 parity. |
+
+Use MD and `-DCMAKE_PROJECT_Atomiverse_INCLUDE=$PWD/benchmarks/compare/respa-fixes/clients.cmake`.
+Run `respa_cpu` and `respa_cuda` separately. Keep raw logs and extract JSON
+lines starting with `{` for replay. Generate the ramps with
+`python tools/lammps_oracle/pin_respa_fixes.py --ramps "$scratch/ramps.npy"`
+in the LAMMPS environment. From the product root run the comparison offline.
+
+```bash
+python benchmarks/compare/respa-fixes/replay.py "$scratch/ramps.npy" "$scratch/cpu.jsonl" "$scratch/cuda.jsonl"
+```
+
+Check all 13 kicks within each backend and compare stochastic moments across
+engines. For placement run `bin/compare_lammps_units --gtest_filter=LammpsUnitsRespaRules.*`
+from the benchmark build. Langevin requires outer `post_force`. Explicit
+wrong placement and standalone NoseHoover must still fail.
+See `respa-fixes/final/confirm-af1cc8c62.jsonl` and `respa-fixes/final/trajectories.jsonl`
+under `.tack-autodev-evidence/atomiverse-finish/`.
