@@ -12,4 +12,6 @@ Check each prefix against the analytic kick and drift. Stretch 2q gives
 energy, forces, extensive virial and metrics, exact zeros and unchanged
 velocities. The default four-move run exhausts its budget. The custom
 thresholds must stop at move two with q = 5/16 and E = 0.390625 eV.
-Budget zero is an initial evaluation. Only the CPU client reads a trace.
+The same stop must hold with a budget of 2^40 moves. Budget zero is an
+initial evaluation. Only the CPU client reads a FIRE trace. The same
+executable also checks fixed-step CG traces on both backends.

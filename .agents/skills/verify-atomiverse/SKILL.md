@@ -15,14 +15,15 @@ share a checkout with separate output and build paths. No server is involved.
 Start at the clean verification worktree root in Bash with CMake, Ninja,
 a C++20 compiler, OpenBLAS, jq and the shared offline dependencies.
 Run the CPU blocks in order in one shell. The build log stays in scratch.
-A successful launch links all three clients.
+A successful launch links all three clients. This local build is for the CPU
+verifier only. Run item builds through the assigned testbox slot.
 
 ```bash
 set -euo pipefail
 skill="$PWD/.agents/skills/verify-atomiverse"
-base=/mdata/lijichen/molcrafts/atv-wt/.tack-autodev-evidence/atomiverse-approved-decisions/verifier
-mkdir -p "$base" /tmp/tack-work/atomiverse-approved-decisions/verifier
-build=$(mktemp -d /tmp/tack-work/atomiverse-approved-decisions/verifier/cpu-XXXXXXXX)
+base=/mdata/lijichen/molcrafts/atv-wt/.tack-autodev-evidence/atomiverse-finish/verifier
+mkdir -p "$base" /tmp/tack-work/atomiverse-unfinished-branches/verifier
+build=$(mktemp -d /tmp/tack-work/atomiverse-unfinished-branches/verifier/cpu-XXXXXXXX)
 deps=/mdata/lijichen/molcrafts/Atomiverse/.tack/deps
 flags=(-DATV_BUILD_MINIMIZER=ON -DATV_BUILD_MD=OFF -DATV_BUILD_MC=OFF
        -DATV_BUILD_VIB=OFF -DATV_BUILD_PATH=OFF -DATV_BUILD_SEMIEMPIRICAL=OFF
@@ -52,6 +53,7 @@ enabled. A printed energy alone cannot establish that later checks passed.
 ```bash
 OMP_NUM_THREADS=2 "$build/verify_fire" 2>&1 | tee "$build/fire.log"
 grep -Fx 'cap=0 budget=4 moves=2 E=0.390625 reason=force_converged' "$build/fire.log"
+grep -Fx 'cap=0 budget=1099511627776 moves=2 E=0.390625 reason=force_converged' "$build/fire.log"
 ```
 
 For CUDA use the [GPU instructions](#helpers) below. The same replay calls
@@ -76,7 +78,7 @@ jq -cn --arg commit "$(git rev-parse HEAD)" --rawfile doctor "$build/doctor.log"
 Remove only this run's temporary build and check the retained record.
 
 ```bash
-[[ $build == /tmp/tack-work/atomiverse-approved-decisions/verifier/cpu-???????? ]]
+[[ $build == /tmp/tack-work/atomiverse-unfinished-branches/verifier/cpu-???????? ]]
 rm -rf -- "$build"
 jq -e '.output | length > 0' "$evidence"
 printf '%s\n' "$evidence"
@@ -84,7 +86,8 @@ printf '%s\n' "$evidence"
 
 ## Helpers
 
-Launch invokes the shared executable build.sh.
+Launch invokes the shared executable build.sh. For the Wilson negative
+control see [cuda_mutation.py usage](features/cuda-mutation.md).
 [clients.cmake](clients.cmake) adds standalone clients through CMake's
 project include hook without registering tests. For unit checks see
 [atomiverse-test](../atomiverse-test/SKILL.md). For Python see
@@ -103,18 +106,26 @@ mkdir -p "$stage"
 printf '%s\n' "$gpu" > "$stage/gpu-path"
 ```
 
-Mount the stage directory at /job and the dependency directory at /deps
-read-only. Include this block in the item's single GPU job.
+Pass the absolute value of `stage` as an environment variable to the
+item's single GPU job. Use the same shared paths on both machines.
+Run this block in the job output directory.
 
 ```bash
+(
 set -euo pipefail
-gpu=$(cat /job/gpu-path)
-tar -xf /job/clients.tar -C /
-export LD_LIBRARY_PATH=/deps/rust/lib:${LD_LIBRARY_PATH:-}
+gpu=$(cat "$stage/gpu-path")
+[[ $gpu == /tmp/tack-work/atomiverse-unfinished-branches/verifier/cuda-???????? ]]
+test ! -e "$gpu"
+trap 'rm -rf -- "$gpu"' EXIT
+tar -xf "$stage/clients.tar" -C /
+export LD_LIBRARY_PATH=/mdata/lijichen/molcrafts/Atomiverse/.tack/deps/rust/lib:${LD_LIBRARY_PATH:-}
+export OMP_NUM_THREADS=2
 nvidia-smi -L
 ldd "$gpu/verify_fire"
 "$gpu/verify_fire" 2>&1 | tee fire-cuda.log
 grep -Fx 'cap=0 budget=4 moves=2 E=0.390625 reason=force_converged' fire-cuda.log
+grep -Fx 'cap=0 budget=1099511627776 moves=2 E=0.390625 reason=force_converged' fire-cuda.log
+)
 ```
 
 Keep the job ID, GPU model, precision and results with the CPU evidence.
@@ -125,7 +136,7 @@ checks of custom criteria, rollback and the first stop index.
 After the job exits and evidence is saved, clean up on testbox.
 
 ```bash
-[[ $gpu == /tmp/tack-work/atomiverse-approved-decisions/verifier/cuda-???????? ]]
+[[ $gpu == /tmp/tack-work/atomiverse-unfinished-branches/verifier/cuda-???????? ]]
 rm -rf -- "$gpu"
 rm -- "$stage/clients.tar" "$stage/gpu-path"
 rmdir "$stage"
