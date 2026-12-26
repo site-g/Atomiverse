@@ -74,6 +74,10 @@ second backend. Add `--cuda-logs DIR` with the same filenames in a
 separate directory, excluding only the CPU `.mpi` control. Run `fd` on both
 backends for the two control decks. Each uses the same strain stencil and
 shell checks, with its own backend solving all twelve strained cells.
+The required `STRAIN_RY` row in each FD log lists the twelve converged
+free energies in Ry, positive then negative strain for each Voigt lane.
+The checker compares each energy independently at the same relative limit
+as the derived stresses. A common shift can cancel in the derivative.
 For each CUDA request the `cpu_twin` comparison uses the matching CPU mode
 and orientation. The limit for each FP64 energy, force and stress component
 is 1e-9 times the absolute CPU value, including exact agreement at zero. A driver must
@@ -156,7 +160,7 @@ All 20 combined evaluations and eight controls passed against fresh QE 7.6
 pins. The largest combined errors were 1.54e-6 Ha, 1.11e-5 Ha/Bohr and
 3.64e-5 eV/Å³. Debug output confirmed native density grids of 28³ for Si₂
 and 16×14×14 for H₃. A link-time trap on `pw_stress_from_density` rejected
-numerical fallback. The separate strain control calls `pw_stress_fd` directly.
+numerical fallback. The separate strain control uses the shared `pw_stress_fd_impl` stencil with public `PW::run`.
 
 ## Acceptance record
 

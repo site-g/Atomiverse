@@ -4,6 +4,7 @@
 #include "atomiverse/cuda/planewave/pw_solver.cuh"
 #else
 #include "atomiverse/cpu/evaluate/evaluate.h"
+#include "atomiverse/cpu/planewave/internal/scf_loop.h"
 #include "atomiverse/cpu/planewave/pw_solver.h"
 #endif
 #include "atomiverse/cpu/planewave/internal/pw_setup.h"
@@ -165,19 +166,28 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     if (mode == "shells")
         return;
     if (mode == "fd") {
-#ifdef COMPARE_CUDA
+        std::array<double, 12> energies{};
         stress = cpu::pw::internal::pw_stress_fd_impl(
-            frame, strain, [&](const cpu::Frame& sample, int, double) {
+            frame, strain,
+            [&](const cpu::Frame& sample, int lane, double step) {
+#ifdef COMPARE_CUDA
                 const auto& result = method.run(sample);
+#else
+                auto solver = cpu::pw::internal::copy_pw_params(method);
+                solver.build(sample);
+                const auto& result = solver.run(sample);
+#endif
                 if (!result.converged || !std::isfinite(result.energy)
                     || result.n_kpts != mesh * mesh * mesh
                     || !(std::abs(result.n_elec_occ - (spin ? 3 : 8)) < 1e-8))
-                    throw std::runtime_error("invalid strained CUDA SCF");
+                    throw std::runtime_error("invalid strained SCF");
+                energies[2 * lane + (step < 0)] = result.energy;
                 return result.energy;
             });
-#else
-        stress = cpu::pw::pw_stress_fd(frame, method, strain);
-#endif
+        std::cout << std::setprecision(17) << "STRAIN_RY";
+        for (double energy : energies)
+            std::cout << ' ' << energy;
+        std::cout << '\n';
     } else {
         if (mode == "repeat") {
             const auto initial = method.run(frame);

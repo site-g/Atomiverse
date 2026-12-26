@@ -63,3 +63,23 @@ def test_main_requires_both_cuda_strain_controls(tmp_path, monkeypatch, capsys):
     missing = {row["case"] for row in rows if row["backend"] == "cuda"
                and row["mode"] == "fd" and not row["ok"] and ".fd" in row["error"]}
     assert missing == {"si2-rks-pbesol-full", "h3-uks-pbe-gamma"}
+
+
+@pytest.mark.parametrize("samples", ["1 " * 11, "1 " * 12 + "nan", "1 " * 11 + "inf"])
+def test_read_measurement_rejects_invalid_strained_energies(tmp_path, samples):
+    log = tmp_path / "fd"
+    log.write_text("MP1 " + "0 " * 9 + "\nSTRAIN_RY " + samples)
+    with pytest.raises(ValueError, match="strain energies"):
+        mp1_stress.read_measurement(log, "fd", 2)
+
+
+def test_compare_fd_checks_both_energies_even_if_their_difference_is_unchanged():
+    energies = [-2.] * 12
+    values = [0.] * 9 + energies
+    args = ("fd", energies, [0.] * 6, [])
+    assert mp1_stress.compare(values, *args, twin=True)["ok"]
+    values[-2:] = [-2.000000003] * 2
+    assert not mp1_stress.compare(values, *args, twin=True)["ok"]
+    values[-2:] = energies[-2:]
+    values[8] = 1e-15
+    assert not mp1_stress.compare(values, *args, twin=True)["ok"]

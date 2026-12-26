@@ -12,11 +12,18 @@ DECKS = Path(__file__).resolve().parents[2] / "regressions/pw/mp1-stress"
 
 
 def read_measurement(path, mode, nat):
-    row, = (line for line in path.read_text().splitlines() if line.startswith("MP1 "))
+    lines = path.read_text().splitlines()
+    row, = (line for line in lines if line.startswith("MP1 "))
     values = [float(value) for value in row.split()[1:]]
     expected = 9 if mode in ("stress", "fd") else 9 + 3 * nat
     if len(values) != expected or not all(map(math.isfinite, values)):
         raise ValueError(f"Incomplete or nonfinite measurement: {path}")
+    if mode == "fd":
+        samples, = (line for line in lines if line.startswith("STRAIN_RY "))
+        energies = [float(value) for value in samples.split()[1:]]
+        if len(energies) != 12 or not all(map(math.isfinite, energies)):
+            raise ValueError(f"Incomplete or nonfinite strain energies: {path}")
+        values.extend(energies)
     return values
 
 
@@ -39,6 +46,8 @@ def compare(values, mode, energy, stress, forces, *, twin=False):
         forces = [row[1:] + row[:1] for row in forces]
     limits = {"energy": 1e-5, "forces": 1e-4, "stress": 2e-3}
     fields = {"stress": (values[3:9], stress)}
+    if mode == "fd" and twin:
+        fields["strain_energy_ry"] = (values[9:], energy)
     if mode != "fd":
         fields["energy"] = ([values[0]], [energy])
     if mode not in ("stress", "fd"):
@@ -87,7 +96,9 @@ def main():
                     raise ValueError("Missing combined CPU reference")
                 for source, reference in references.items():
                     result[source] = compare(values, mode, *reference)
-                measurement = (values[0], values[3:9],
+                if mode == "fd":
+                    result["strain_energy_ry"] = values[9:]
+                measurement = (values[9:] if mode == "fd" else values[0], values[3:9],
                                [values[pos:pos + 3] for pos in range(9, len(values), 3)])
                 if backend == "cpu":
                     twins[mode] = measurement
