@@ -20,6 +20,37 @@ Keep algorithm availability separate from device residency.
 Use the [Launch and Doctor instructions](../SKILL.md) first. CUDA commands
 assume the unpacked job environment. All cases use metal units and FP64.
 
+## Dimer saddle search
+
+Read both backend states from [Optimization](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/optimization.md#L42)
+on local `dev` with `molci roadmap find Dimer`. The verification checkout
+predates the CUDA entry. See [benchmark coverage](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L964-L971)
+under `optimization.dimer`. The landed confirmation at `2f380288a` is in
+`dimer/final/confirm2f380288a.jsonl` under the run evidence root.
+
+| Backend | Public entry point | Confirmation records |
+| --- | --- | --- |
+| CPU | `ATV::cpu::path::Dimer::run` | `cpu`, `pin`, `signed_cpu` |
+| CUDA | `ATV::cuda::path::Dimer::run` | `double`, `mixed`, `single` builds and `gpu` execution |
+
+Replace the Launch setting `-DATV_BUILD_PATH=OFF` with `-DATV_BUILD_PATH=ON`.
+Link standalone C++20 and CUDA C++20 clients from
+[the saddle checks](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/path/saddle-search/REFERENCE.md)
+to `atomiverse` through a scratch project include. The confirmation named
+`dimer_saddle.cpp` and `dimer_saddle_cuda.cu` targets `verify_dimer` and
+`verify_gpu` respectively. Run `./verify_dimer` in the CPU build and
+`./verify_gpu` in the unpacked double build. Require exit zero and a final
+`PASS`. Check the planar stop at step 16 and the CUDA probe counts for
+positive curvature and invalid endpoints. A zero force at a minimum
+must exhaust the budget without declaring convergence.
+
+On testbox run `python tools/openmm_oracle/pin_fr_cg.py tools/openmm_oracle/inputs/dimer_saddle.json`
+with the electronic environment. Compare all eight samples to the archived
+`openmm.jsonl`. The public search starts from a seeded Gaussian mode.
+Only the fixed fixture uses the pinned initial direction. CPU callbacks
+use `set_force_fn`. CUDA evaluators mounted with `set_evaluator` must
+support graph capture and preserve atom order at every probe.
+
 ## ESP fitting, weighted CHARMM and open-shell UMP2
 
 Read both backend fields in the linked table at the revision under review.
@@ -94,10 +125,39 @@ additivity and Frame conversion. The exchange-sign control must fail on
 same-spin energy. The GPU trace separates inherited UHF convergence polling
 from the MP2 transform.
 
-For paired timing use `bin/atv_perf run --case scf.ump2 --variant warm --size 13 --threads 2 --warmup 1 --repeats 3 --json perf.json`.
-For the separate PySCF timing comparison, start UHF with
-`hf.kernel(dm0=hf.get_init_guess(key="1e"))` to select the same solution.
-Keep the molecular pin commands unchanged.
+For a paired CPU and CUDA diagnostic on dev, run
+`bin/atv_perf run --case scf.ump2 --variant warm --size 13 --threads 2 --warmup 1 --repeats 5 --json perf.json`
+from the CUDA build with benchmarks enabled.
+
+### UMP2 timing on the handover branch
+
+The seeded replay below applies to `speed-cuda-ump2` at `0e026f132`.
+See `speed-cuda-ump2/verify-0e026f132.jsonl` and its sibling SQLite profile.
+The speed change remains unmerged. Keep the molecular pin commands unchanged.
+
+Build `atv_perf` with HF and `-DATV_BUILD_BENCHMARKS=ON`. From the product
+root on testbox, use the electronic environment and the CPU build path.
+
+```bash
+OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 python benchmarks/perf/scf/time_ump2.py "$build/bin/atv_perf" --size 13 --threads 2
+```
+
+The script alternates PySCF and `scf.ump2-cpu` for a warmup and five pairs.
+It converges a one-electron guess **before** timing and feeds both solvers
+the same spin densities. For CUDA, save the script's `stdin` string from
+that run in shared scratch as `$seed` using a scratch copy of the script.
+Keep its sibling imports available via `PYTHONPATH=benchmarks/perf/scf`.
+The file contains two flattened 91 × 91 matrices, alpha then beta, without
+a header. Run the paired case from the unpacked double build.
+
+```bash
+timeout 110 bin/atv_perf run --case scf.ump2 --variant seeded --size 13 --threads 2 --warmup 1 --repeats 5 --json - < "$seed"
+```
+
+The `warm` variant generates its own CPU guess. A shared seed alone cannot
+establish equivalent convergence. CPU and PySCF set their gradient thresholds
+to 1e-10. CUDA uses different UHF convergence criteria. Report that
+limitation alongside the iteration counts and keep the speed verdict open.
 
 ## Wilson CUDA negative control
 
