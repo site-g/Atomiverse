@@ -1,0 +1,3 @@
+interface:
+  display_name: "Verify Atomiverse"
+  short_description: "Verify Atomiverse minimizers, ESP fits and weighted CHARMM"

@@ -1,0 +1,226 @@
+# Feature map
+
+## Minimizer control
+
+These three checks exercise the public surface involved in
+`cuda-minimizer-resident-control`. Read CPU and CUDA state from the linked
+rows in [Optimization](../../../../docs/roadmap/optimization.md).
+Use `molci roadmap find FIRE`, `molci roadmap find Fletcher` or
+`molci roadmap find "Fixed Cartesian atoms"` for machine-readable status.
+[benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml) tracks
+benchmark coverage separately from these three method rows.
+Keep algorithm availability separate from device residency.
+
+| Feature | Roadmap row | Standalone target |
+| --- | --- | --- |
+| [FIRE](fire.md) | `optimization/fire` | verify_fire |
+| [Fletcher–Reeves](fr.md) | `optimization/fletcher-reeves-cg` | verify_fr |
+| [Frozen atoms](fixed.md) | `optimization/fixed-cartesian-atoms` | verify_fixed |
+
+Use the [Launch and Doctor instructions](../SKILL.md) first. CUDA commands
+assume the unpacked job environment. All cases use metal units and FP64.
+
+## ESP fitting, weighted CHARMM and open-shell UMP2
+
+Read both backend fields in the linked table at the revision under review.
+The verification records cover CPU and RTX 5090 at the indicated feature heads.
+
+| Feature | CPU and CUDA state in [benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml) | Verification evidence |
+| --- | --- | --- |
+| esp-fit | [mk](../../../../benchmarks/roadmap.toml#L745-L752) and [chelpg](../../../../benchmarks/roadmap.toml#L755-L762) | [PySCF water replay](../../../../regressions/scf/properties/REFERENCE.md#water-esp-replay-with-pyscf-2151) · `esp-fit/verify-a328774b98.jsonl` |
+| charmm-weighted-14 | [forcefield.charmm-weighted-14](../../../../benchmarks/roadmap.toml#L34-L41) | [LAMMPS replay](../../../../regressions/forcefield/charmm-weighted-14/REFERENCE.md#weighted-replay) · `charmm-weighted-14/verify-fe234d060/evidence.jsonl` |
+| cuda-ump2 | No UMP2 entry. The [RMP2 row](../../../../benchmarks/roadmap.toml#L95-L105) covers restricted references only. See the [UMP2 method row for CPU and CUDA](../../../../docs/roadmap/post-hf.md#L17). | [PySCF spin channels](../../../../regressions/scf/mp2/REFERENCE.md#open-shell-ump2-spin-channels) · `cuda-ump2/final/merge-7707f6f3d.jsonl` (CPU `cpu2`, CUDA `gpu`) |
+
+Resolve run records under `.tack-autodev-evidence/atomiverse-approved-decisions/`
+beside the verification worktree. Use the case-specific build instructions below.
+The skill's `clients.cmake` and Launch flags are for minimizers only.
+
+### Water ESP charges
+
+Build `regressions/scf/properties/h2o_esp.cpp` with HF enabled and link
+`atomiverse`. Follow the replay instructions for `ATV_ESP_REPLAY` on both
+observe translation units. Compile the CUDA client as CUDA C++20 for
+architecture 80. Run `esp_replay` from the properties directory so it can
+read the records. Require exit zero. The FP64 CUDA client also runs CPU.
+Mixed and single verification covered unit tests only.
+
+For `MKCharges` and `ChelpgCharges`, call `fit_potential` on both PySCF
+2.15.1 records. Only the tight record drives molecular `fit`. CPU takes
+RHF outputs and CUDA takes the RHF method. Match the exported probe
+coordinates before comparing potentials. The 1e-12 Hartree/e floor on
+1e-9 relative error applies only to molecular residuals and molecular
+CPU/CUDA potential and residual comparisons. Keep the supplied checks
+unchanged. See the verification record's `matched` and `cpu` commands
+for the probe comparison and charge perturbation control.
+
+### Weighted CHARMM 1–4
+
+Use the linked case's CMake block for `replay` and `control`. Run both
+Evaluate and MD at step zero with `DihedralCharmm(K, n, delta, w, rows)`
+and zero ordinary special-bond scales. Check duplicate rejection and the
+zero-weight overload. For Python see `test_weighted_charmm` in
+`python/tests/test_cuda_md_bonded.py`.
+
+Filter replay output to JSON case lines before running `compare.py` with
+CPU first and CUDA second. The `mutate` control must fail on unit energy.
+Retain the full-deck comparison in every mode. In mixed and single the
+ordinary dimer differs even at zero weight. Run `--isolated` on both
+replays and the comparator separately to check the weighted endpoints.
+
+For LAMMPS timing in the GPU container, use `/opt/atv-venv/bin/python`
+with `/oracle/lib/python3.12/site-packages` on `PYTHONPATH` and
+`/oracle/lib` first on `LD_LIBRARY_PATH`. Check that `lammps.lammps()`
+starts and reports 20250722 before timing. The mounted interpreter failed
+to launch. See `commands` beside the CHARMM evidence for the working retry.
+
+### Open-shell UMP2 energies
+
+Build [ump2-open-shell.cpp](../../../../regressions/scf/mp2/ump2-open-shell.cpp)
+as a standalone C++20 executable linked to `atomiverse` with
+`-DATV_BUILD_HF=ON`. For CUDA use CUDA C++20, `--expt-relaxed-constexpr`
+and `-DCMAKE_CUDA_ARCHITECTURES=80`. Include the [CUDA tutorial](../../../../docs/tutorial/methods/scf-mp2.md#cuda-open-shell-mp2) target
+only when CUDA is enabled. A CPU build can also report double precision
+and will fail to link the tutorial. Check dependencies with
+`ldd ./ump2_open_shell` and run `./ump2_open_shell` from each build directory.
+Require exit zero on CPU and in all three CUDA modes.
+
+The client calls `MP2<UHF>{uhf}.run(frame, initial)` and
+`ATV::cuda::scf::MP2{device}.run(device_input, initial)`. Preserve the
+ROHF seed for O₂, common UHF spin densities for OH and default guess for
+H₂O⁺. Each backend solves UHF independently. In single precision the client
+rounds both input geometries once. Follow both sets of PySCF commands and
+the five energy checks in the linked case, including the OH symmetry zero,
+additivity and Frame conversion. The exchange-sign control must fail on
+same-spin energy. The GPU trace separates inherited UHF convergence polling
+from the MP2 transform.
+
+For paired timing use `bin/atv_perf run --case scf.ump2 --variant warm --size 13 --threads 2 --warmup 1 --repeats 3 --json perf.json`.
+For the separate PySCF timing comparison, start UHF with
+`hf.kernel(dm0=hf.get_init_guess(key="1e"))` to select the same solution.
+Keep the molecular pin commands unchanged.
+
+## Wilson CUDA negative control
+
+For `fix-cuda-mutation-build`, run the [build and GPU commands](cuda-mutation.md)
+from this verification checkout with the
+[helper](../cuda_mutation.py).
+Set `CHECKOUT` separately to the clean internal-coordinates checkout.
+The helper enables MD for `MrecRecorder`. The FIRE launch flags disable MD
+and would break the test link. Use the CUDA stub only for listing on testbox.
+
+Read `fix-cuda-mutation-build/final/replay-2ffc23f6d.jsonl` under the evidence
+root above. For Wilson revision `614d130bc`, the CPU host record at stage
+`built` shows both CUDA objects rebuilt exactly once. The RTX 5090 record at
+stage `verified` shows six FP64 baseline passes and six mutant failures at
+the pinned assertions. The host step only builds and lists the CUDA tests.
+This verification tool has no product row in
+[benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml).
+
+## Through-g RHF integrals and gradients
+
+For `cuda-higher-l-integrals`, resolve the following links in the product
+checkout at the reviewed revision. For the landed CPU and CUDA states use
+`git show b3bba8e56:benchmarks/roadmap.toml` from either worktree.
+Read each row's `cpu` and `cuda` fields separately. The CPU Rys comparison
+is a reference for device ERIs. Molecular timings do not cover standalone
+transform or integral benchmarks.
+
+| Backend state by capability | Evidence at `b3bba8e56` |
+| --- | --- |
+| [hf.spherical](../../../../benchmarks/roadmap.toml#L423-L431) and [hf.device_eri](../../../../benchmarks/roadmap.toml#L473-L481) | PySCF coefficients and contracted blocks in `regressions/scf/rhf/rhf_high_l.jsonl`, plus CUDA `HermiteIntegrals` comparisons and the signed-index negative control |
+| [hf.rhf.energy](../../../../benchmarks/roadmap.toml#L139-L149) and [hf.rhf.gradient](../../../../benchmarks/roadmap.toml#L151-L161) | CPU and RTX 5090 replay of the first 14 molecular records against PySCF 2.15.1, including both ZnH₂ conventions |
+
+Under the evidence root above, open
+`cuda-higher-l-integrals/final/merge-b3bba8e56.jsonl`. The first line holds
+build commands and job references. Use the GPU retry for timings and read
+JSON by field name. The earlier filter assumed a fixed key order.
+
+From the product root, follow `regressions/scf/rhf/REFERENCE.md` under
+“Orbital g shells and RHF first derivatives” for pin regeneration, unit
+conversion and component limits. Build `regressions/scf/rhf/rhf_high_l.cpp`
+twice with HF enabled and link both clients to `atomiverse`. Use C++20 for
+CPU and CUDA C++20 for GPU (`-DCMAKE_CUDA_ARCHITECTURES=80`). The client
+selects CUDA via `__CUDACC__`. Linking the C++ build to a CUDA library
+alone still exercises CPU. Count Cartesian AOs for the 215-AO dense limit.
+
+With the CUDA extension loaded, run
+`python -m pytest -q python/tests/test_scf.py::TestRHF::test_basis_round_trip`.
+Check `RHF` and `CudaRHF` with `def2-TZVPPD` (nine spherical g functions)
+and `def2-TZVPPD-Cartesian` (15 Cartesian). ZnH₂ has 101 and 119 AOs
+respectively. The C++ Cartesian identifier is `BasisSet::Def2TZVPPDCartesian`.
+
+## Internal-coordinate minimization
+
+Resolve product paths in the clean product checkout. Read the separate
+`cpu` and `cuda` fields of
+[optimization.internal-coordinates](../../../../benchmarks/roadmap.toml#L794-L802).
+For the landed row use `git show ac651d473:benchmarks/roadmap.toml`.
+The public C++ path uses `Minimize::set_optimizer_ref` with
+`InternalCoordinates` on one rank with a fixed cell.
+
+Under the evidence root above, open
+`internal-coordinates/final/confirm-ac651d473.jsonl`. The `cpu` command
+covers the CPU suite and nine OpenMM minimizations. For RTX 5090 use
+`gpu-resume` for the three precision suites and FP64 replay, and the
+`verified` record for the six [Wilson controls](cuda-mutation.md).
+
+Use the [case instructions](../../../../regressions/minimizer/internal-coordinates/REFERENCE.md)
+for pin regeneration, input order and component tolerances. The FIRE
+launch hook omits these clients. In the product checkout, link the case's
+`cpu.cpp` as `verify_internal` and `cuda.cu` as `verify_cuda` against
+`atomiverse` in their respective FP64 builds. The archived commands reference disposable
+project include hooks. Enable MD for
+the CUDA unit test link. Run `ctest --test-dir "$gpu" -j 1 -R 'Wilson|InternalCoordinates\.' --no-tests=error`
+in each unpacked precision build.
+
+Feed the nine initial records on stdin to each minimization. Use both
+geometries per case for CUDA evaluation. Keep stderr for stop reasons and
+metrics. Set `ATV_LOG_LEVEL=off` only for the replay commands. Parse stdout
+by the stage names below so a timestamp cannot be read as a number.
+
+| Command | Input rows | Expected stages per row |
+| --- | ---: | --- |
+| `verify_internal` | 9 | `initial`, `minimum`, `replay` |
+| `verify_cuda` | 18 | `evaluate` |
+| `verify_cuda minimize` | 9 | `evaluate`, `minimum`, `replay` |
+| `verify_cuda host` | 9 | `evaluate`, `minimum`, `replay` |
+
+Require successful exits and complete records. Compare energies, forces
+including anchor reactions, and all six virial components to the pins.
+Compare device and host criteria at the first stop and resolve position
+differences modulo the 20 Å cell.
+
+## Plane-wave stress with an initially empty minority
+
+For `pw-analytic-stress-cpu-empty-spin`, read the [DFT roadmap](../../../../docs/roadmap/dft.md)
+at integration merge `6d8d97c01`. The broader checklist remains open.
+The [periodic PW benchmark](../../../../benchmarks/roadmap.toml) entry
+`dft.pw.periodic` covers different decks.
+
+| Backend | Scope and evidence |
+| --- | --- |
+| CPU | Verified analytic LSDA stress at Γ and 2×2×2 for fixed, Fermi–Dirac, Gaussian and MP1 filling. Nine archived and nine regenerated QE 7.6 comparisons passed at `d8369ee99`. |
+| CUDA | Analytic empty-seed stress remains open. CUDA MP stress uses numerical strain. This CPU replay provides no device evidence. |
+
+Use the product checkout at the merged revision for
+`regressions/pw/empty-spin/REFERENCE.md`. On testbox build `atv_tests empty_probe`
+with PW enabled and CUDA off. Filter units with `PwFinalState|PwStress`.
+The minimizer targets above omit this client. Link `probe.cpp` as C++20
+against `atomiverse`. It calls `ATV::cpu::pw::PW::stress` and `forces`
+on separate inputs and checks the analytic final state.
+
+Follow the case's `decks.py --stable`, QE capture and `check.py` instructions
+with one OpenMP and BLAS thread. Use separate output directories for
+archived and fresh pins. Keep the explicit crystal Γ point for fixed H₂.
+An empty seed can produce signed MP1 tails. Check negative minority
+populations for MP1, positive for Fermi–Dirac and exact zeros for fixed
+and Gaussian, alongside both strain steps. The .04 Ry MP1 mesh is excluded.
+
+For the negative control, disable empty-seed MP1 in `qualifies_mp_tensor`.
+Keep the object containing `main` from `probe.cpp` when relinking with the
+mutated stress object before the static library. Require the .025 Ry Γ
+MP1 check to exit 1 with `no analytic final state`. A link failure proves nothing.
+
+Under `.tack-autodev-evidence/atomiverse-finish/pw-analytic-stress-cpu-empty-spin/`
+beside the verification worktree, see `final/confirm.jsonl` for the merged
+head and `verify-fe244da82.jsonl` for the earlier independent replay.
