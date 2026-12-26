@@ -327,7 +327,7 @@ TEST(XcFrozenVirial, EvaluatePbeFrozenVirialMatchesAffineEnergyDerivative) {
     }
     w.energy = gpu.alloc<double>(1);
     w.energy_partials = gpu.alloc<double>(256);
-    w.virial_partials = gpu.alloc<double>(9 * 256);
+    w.virial_partials = gpu.alloc<double>(6 * dev::virial_blocks(fft.nr()));
     w.output = gpu.alloc<dev::FrozenOperatorVirial>(1);
     auto setup = [&](const Mat3& F) {
         const auto map = F.inverse().transpose();
@@ -538,7 +538,7 @@ TEST(XcFrozenVirial, EvaluateSpinFrozenVirialMatchesAffineEnergyDerivative) {
         w.epsilon = gpu.alloc<double>(fft.nr());
         w.energy = gpu.alloc<double>(1);
         w.energy_partials = gpu.alloc<double>(256);
-        w.virial_partials = gpu.alloc<double>(9 * 256);
+        w.virial_partials = gpu.alloc<double>(6 * dev::virial_blocks(fft.nr()));
         w.output = gpu.alloc<dev::FrozenOperatorVirial>(1);
         auto setup = [&](const Mat3& F) {
             const auto map = F.inverse().transpose();

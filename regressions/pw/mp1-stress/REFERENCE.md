@@ -95,8 +95,9 @@ g = exp(−x²)/√π, `Modules/wgauss.f90` and `Modules/w1gauss.f90` give
 
 Here w includes the k weight and spin degeneracy. The device minimizes
 the squared error in Σ w f with the CPU backtracking rule and retries
-signed bisection if needed. Every trial takes one linear scan of the
-spectrum in CPU order. A count residual at most 1e-10 accepts a plateau.
+signed bisection if needed. A nested graph loop reduces the count and
+its derivatives over level tiles in O(Nlevels) work per trial. The
+device chooses the next trial from the resulting scalars. A count residual at most 1e-10 accepts a plateau.
 The final solve uses the accepted potential, certifies the worst residual
 per spin across k and stores w f with the corresponding coefficient panel.
 Batched inverse FFTs accumulate Σ w f |ψ|² / Ω using the full complex
@@ -104,6 +105,22 @@ basis. This costs O(Nbands Ngrid log Ngrid) per panel. The kinetic and
 projector contractions use these same signed weights once. Stationarity
 at fixed electron count cancels the occupation and entropy derivatives.
 The SCF free energy survives the auxiliary solve.
+
+For an active Davidson basis V the projected problem is Hs = V†HV.
+Inactive columns and rejected guesses are decoupled and shifted to
+1 + 2m maxᵢⱼ (|Re Hsᵢⱼ| + |Im Hsᵢⱼ|) for panel capacity m. This exceeds
+the infinity norm of the physical block, so selecting the lowest bands
+from the padded Hermitian solve preserves the Ritz subspace. The FP64
+cuSOLVER XsyevBatched call needs device-only workspace and reports
+status on device. It costs O(m³) with O(m²) matrix storage. Two block
+projections remove the retained basis from the corrections before
+rank testing against earlier accepted directions in the panel.
+
+For band b at point k and spin s the filling writes the weighted
+occupation from (s, k, b) to (k, s, b). Each spin charge sums these
+weights times ΣG |C(G,b)|² using the G count at that point. Independent
+quadrature tiles reduce the six symmetric XC tensor components in
+O(Ngrid) work. Their scratch is proportional to ceil(Ngrid/256).
 
 ## CUDA analytic replay
 

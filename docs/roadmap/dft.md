@@ -770,7 +770,9 @@ Complete-method solves stay outside unit tests: archived cases go to
 - [x] `pw-device-synchronization` — On the plain CUDA 12.4+ plan, Γ UKS
   FD and [qualified MP1](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/pw/mp1-stress/REFERENCE.md)
   run SCF, final Davidson panels, filling, derivatives and qualification
-  in one graph. Standalone calls retrieve one pinned result after the last
+  in one graph. The projected FP64 solve requires a graph-compatible
+  cuSOLVER XsyevBatched with device-only workspace. Standalone calls
+  retrieve one pinned result after the last
   consumer. Nested PW still downloads geometry and waits for results before
   returning to its parent. All 20 MP1 Γ and eight-point cases pass QE and FP64 CPU
   comparisons. Custom plans, other smearings and GPW remain separate.

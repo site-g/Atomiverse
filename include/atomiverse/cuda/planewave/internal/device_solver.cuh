@@ -6,8 +6,8 @@
 /// (same internal-helper contract as `cuda::scf::internal::*`). All
 /// per-band hot loops run on the GPU: H·ψ via cuFFT Z2Z + V_eff(r)
 /// multiply + Kleinman-Bylander projector GEMMs, subspace algebra via
-/// cuBLAS ZGEMM, and the dense subspace eigenproblem via bounded device
-/// Jacobi sweeps. Expansion decisions and eigenvalue shifts stay on
+/// cuBLAS ZGEMM, and the dense subspace eigenproblem via cuSOLVER
+/// XsyevBatched. Expansion decisions and eigenvalue shifts stay on
 /// device until the bound block's spectrum and status are retrieved.
 /// All device work runs on a
 /// non-default stream (owned or borrowed — see constructor).
@@ -29,6 +29,7 @@
 #include <atomiverse/cuda/device/compat/cublas_v2.h>
 #include <atomiverse/cuda/device/compat/cuda_runtime.h>
 #include <atomiverse/cuda/device/compat/cufft.h>
+#include <atomiverse/cuda/device/compat/cusolverDn.h>
 #include <complex>
 #include <span>
 #include <stdexcept>
@@ -49,12 +50,33 @@ namespace internal {
 
 class DeviceDensity;
 
+// Signed energies and spin densities cannot use atomic_max_nonneg.
+template <bool Minimum>
+__device__ inline void atomic_extremum(double* target, double value) {
+    auto* bits = reinterpret_cast<unsigned long long*>(target);
+    auto old = atomicCAS(bits, 0ULL, 0ULL);
+    while (Minimum ? value < __longlong_as_double(old)
+                   : value > __longlong_as_double(old)) {
+        auto seen = atomicCAS(bits, old, __double_as_longlong(value));
+        if (seen == old)
+            break;
+        old = seen;
+    }
+}
+
 struct FermiState {
     static constexpr int unconverged_stress = -4;
     double mu, charge, magnetization, band, entropy_energy;
     double energy, previous, residual, band_threshold;
     int iterations, failure;
     bool converged, anchored;
+    struct Root {
+        double minimum, maximum, capacity, lower, upper, first, second, count;
+        double accepted, error, step;
+        int expansions, iterations, trials;
+        enum Phase { lower_edge, upper_edge, bisect, newton, trial } phase;
+        bool gaussian;
+    } root;
 };
 
 // Internal final-band destination: caller-owned device cache and residual work.
@@ -67,7 +89,7 @@ struct FinalBandDestination {
     int expected_k = 0;
 };
 struct FinalBandStatus {
-    bool complete = false;
+    int complete = 0;
     double max_residual_ha = 0, max_normalization_error = 0;
 };
 /// @brief GPU band solver for one plane-wave SCF run.
@@ -449,11 +471,17 @@ class DeviceBandSolver {
     cufftDoubleComplex* d_hritz_ = nullptr; ///< H·Ritz (ng × nb).
     cufftDoubleComplex* d_hs_ = nullptr;
     double* d_eig_ = nullptr;
-    cufftDoubleComplex* d_evd_work_ = nullptr;
-    cufftDoubleComplex* d_work_ = nullptr; ///< ng scratch (R / δ).
+#if CUDART_VERSION >= 12040
+    cusolverDnHandle_t solver_ = nullptr;
+    cusolverDnParams_t params_ = nullptr;
+    unsigned char* d_eigen_work_ = nullptr;
+    size_t eigen_bytes_ = 0;
+    int* d_info_ = nullptr;
+#endif
+    cufftDoubleComplex* d_work_ = nullptr; ///< ng × bands correction panel.
     // Residual-expansion scalars, device-resident for a whole band step.
-    double* d_nrm_ = nullptr; ///< ‖R‖, ‖precond‖, ‖δ‖, then guess norms.
-    double* d_inv_ = nullptr; ///< [2]: guarded 1/‖precond‖, 1/‖δ‖.
+    double* d_nrm_ =
+        nullptr; ///< projected, seed, residual and preconditioned norms.
     unsigned char* d_state_ = nullptr;
     double* d_spectrum_ = nullptr;
     cudaGraph_t run_ = nullptr;
@@ -466,7 +494,7 @@ class DeviceBandSolver {
     FermiState* h_fermi_ = nullptr;
     cufftDoubleComplex* d_trial_ = nullptr;
     cufftDoubleComplex* d_hdelta_ = nullptr;
-    cufftDoubleComplex* d_ovlp_ = nullptr; ///< cap scratch (⟨V|δ⟩).
+    cufftDoubleComplex* d_ovlp_ = nullptr; ///< cap × bands projection.
 };
 
 } // namespace internal

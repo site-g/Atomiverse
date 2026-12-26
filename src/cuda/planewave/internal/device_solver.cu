@@ -5,9 +5,8 @@
 /// smeared SCF also retains per-k Ritz vectors and tightens the residual
 /// target as the density settles. The per-G hot loops run as CUDA kernels;
 /// subspace algebra runs as cuBLAS ZGEMM/ZGEMV on column-major matrices whose
-/// column j is subspace vector j; the dense subspace eigenproblem runs as
-/// bounded device sweeps following cpu/planewave/internal/pw_subspace.cpp
-/// jacobi_eigh_hermitian, restricted to the active leading principal block.
+/// column j is subspace vector j. A padded Hermitian cuSOLVER problem
+/// keeps the active rank on device throughout graph execution.
 
 #include "atomiverse/core/precision.h"
 #include "atomiverse/cpu/planewave/internal/convergence.h"
@@ -18,6 +17,7 @@
 #include "atomiverse/cuda/device/allocation.cuh"
 #include "atomiverse/cuda/device/compat/cub/block/block_reduce.cuh"
 #include "atomiverse/cuda/device/error.cuh"
+#include "atomiverse/cuda/device/launch.cuh"
 #include "atomiverse/cuda/planewave/internal/device_density.cuh"
 #include "atomiverse/cuda/planewave/internal/device_solver.cuh"
 #include <algorithm>
@@ -126,44 +126,11 @@ __global__ void k_normalize(cufftDoubleComplex* delta, const double* norm,
                             int ng, double cutoff = 0.) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < ng) {
-        const double scale = *norm > cutoff ? 1. / *norm : 0.;
-        delta[i].x *= scale;
-        delta[i].y *= scale;
-    }
-}
-
-/// inv = 1/norm, or 0 when the vector is at rounding level.
-///
-/// The zero is what makes the unconditional pipeline safe: a band that will
-/// be rejected still gets scaled, and scaling by 0 leaves a clean zero vector
-/// instead of inf/NaN propagating into the Gram-Schmidt that follows.
-__global__ void k_safe_reciprocal(const double* __restrict__ norm,
-                                  double* __restrict__ inv) {
-    *inv = (*norm > 0.0) ? 1.0 / *norm : 0.0;
-}
-
-__global__ void short_direction_norm(cuDoubleComplex* direction, int count,
-                                     double* norm, bool normalize) {
-    using Reduction = cub::BlockReduce<double, kBlock>;
-    __shared__ Reduction::TempStorage storage;
-    __shared__ double inverse;
-    double squared = 0;
-    for (int index = threadIdx.x; index < count; index += kBlock) {
-        const auto value = direction[index];
-        squared += value.x * value.x + value.y * value.y;
-    }
-    const double total = Reduction(storage).Sum(squared);
-    if (!threadIdx.x) {
-        const double length = sqrt(total);
-        *norm = length;
-        inverse = length > 0 ? 1.0 / length : 0.0;
-    }
-    if (normalize) {
-        __syncthreads();
-        for (int index = threadIdx.x; index < count; index += kBlock) {
-            direction[index].x *= inverse;
-            direction[index].y *= inverse;
-        }
+        const double length = norm[blockIdx.y];
+        const double scale = length > cutoff ? 1. / length : 0.;
+        const size_t j = size_t(blockIdx.y) * ng + i;
+        delta[j].x *= scale;
+        delta[j].y *= scale;
     }
 }
 
@@ -176,6 +143,7 @@ struct DavidsonState {
     int seeds, guesses;
     bool predicting = false, poor = false;
     int expanding = 0;
+    double bound = 0;
 };
 
 // Keep the projected matrix a fixed size without reading rank back to the
@@ -183,26 +151,42 @@ struct DavidsonState {
 // above the entire seed spectrum using the seed block's infinity norm.
 // By Rayleigh-Ritz at least nb physical roots lie below that bound.
 constexpr double kSeedCutoff = 1e-12;
-__global__ void exclude_dependent(const DavidsonState* state,
-                                  cuDoubleComplex* h, int ld,
-                                  const double* norms) {
-    const int b = blockIdx.x * blockDim.x + threadIdx.x;
-    if (state->frozen || state->failure || b >= state->guesses
-        || norms[b] > kSeedCutoff)
-        return;
-    const int seeds = state->seeds;
-    double bound = 0;
-    for (int j = 0; j < seeds; ++j) {
-        double sum = 0;
-        for (int i = 0; i < seeds; ++i) {
-            const auto z = h[j * ld + i];
-            sum += fabs(z.x) + fabs(z.y);
-        }
-        bound = fmax(bound, sum);
+__global__ void projection_bound(DavidsonState* state, const cuDoubleComplex* h,
+                                 int width) {
+    using Reduce = cub::BlockReduce<double, kBlock>;
+    __shared__ Reduce::TempStorage temp;
+    int i = blockIdx.x * kBlock + threadIdx.x;
+    double value = 0;
+    if (i < width * width) {
+        auto v = h[i];
+        value = fabs(v.x) + fabs(v.y);
     }
-    // Gershgorin: every seed Ritz value is <= bound, so a diagonal of
-    // 2·bound + 1 keeps padded columns strictly above the occupied window.
-    h[(seeds + b) * (ld + 1)] = {2 * bound + 1, 0};
+    double peak = Reduce(temp).Reduce(value, ::cuda::maximum<>{});
+    if (!threadIdx.x)
+        atomic_max_nonneg(&state->bound, peak);
+}
+__global__ void pad_projection(const DavidsonState* state, cuDoubleComplex* h,
+                               int width, const double* norms) {
+    int i = blockIdx.x * kBlock + threadIdx.x;
+    if (i >= width * width)
+        return;
+    int row = i % width, col = i / width;
+    auto excluded = [&](int j) {
+        int b = j - state->seeds;
+        return j >= state->active
+               || (b >= 0 && b < state->guesses && !(norms[b] > kSeedCutoff));
+    };
+    // The infinity norm is bounded by width times the largest entry.
+    if (excluded(row) || excluded(col))
+        h[i] = {row == col ? 2 * width * state->bound + 1 : 0., 0.};
+    else if (row == col)
+        h[i].y = 0;
+}
+__global__ void check_roots(DavidsonState* state, const double* roots,
+                            int bands, const int* info) {
+    int b = blockIdx.x * kBlock + threadIdx.x;
+    if (b < bands && (*info || !isfinite(roots[b])))
+        atomicCAS(&state->failure, 0, -3);
 }
 
 __device__ double fermi_fraction(double argument) {
@@ -210,137 +194,217 @@ __device__ double fermi_fraction(double argument) {
     return (argument > 0 ? tail : 1.) / (1. + tail);
 }
 
-// As in electronic::find_fermi_level, sum in spin/k/band order. Store w_k f
-// in k/spin/band order so one projector contraction covers both channels.
-// MP1 uses the first Hermite correction of QE wgauss (x = (epsilon-mu)/sigma).
-__global__ void fill_spectrum(const double* spectrum, double* occupations,
-                              FermiState* state, int bands, int channels,
-                              int electrons, double width,
-                              electronic::Smearing filling, int alpha,
-                              int points, const double* weights) {
-    const bool fixed = filling == electronic::Smearing::none;
-    const bool mp1 = filling == electronic::Smearing::methfessel_paxton;
-    const int count = bands * channels * points;
-    const double degeneracy = 2. / channels;
-    auto factor = [&](int i) {
-        return degeneracy * (weights ? weights[i / bands % points] : 1.);
-    };
-    double lo = spectrum[0], hi = lo, capacity = 0;
-    for (int i = 0; i < count; ++i) {
-        if (!isfinite(spectrum[i]) || !isfinite(factor(i)) || factor(i) < 0)
-            state->failure = 1;
-        lo = fmin(lo, spectrum[i]);
-        hi = fmax(hi, spectrum[i]);
-        capacity += factor(i);
+struct Levels {
+    const double* energy;
+    const double* weight;
+    int bands, channels, points, electrons, alpha;
+    double width;
+    electronic::Smearing kind;
+
+    __device__ int count() const { return bands * channels * points; }
+    __device__ double factor(int i) const {
+        return (2. / channels) * (weight ? weight[i / bands % points] : 1.);
     }
-    if (!fixed && capacity < electrons)
-        state->failure = 1;
-    lo -= 10 * width;
-    hi += 10 * width;
-    auto gaussian = [](double x) {
+    __device__ bool mp1() const {
+        return kind == electronic::Smearing::methfessel_paxton;
+    }
+    __device__ double gaussian(double x) const {
         return fabs(x) > 40 ? 0. : exp(-x * x) / 1.77245385090551602729;
-    };
-    auto fraction = [&](double x, bool seed) {
-        if (!mp1)
+    }
+    __device__ double fraction(double x, bool seed) const {
+        if (!mp1())
             return fermi_fraction(x);
         if (fabs(x) > 40)
             return x < 0 ? 1. : 0.;
         return .5 * erfc(x) - (seed ? 0. : .5 * x * gaussian(x));
-    };
-    auto residual = [&](double mu, bool seed) {
-        double n = 0;
-        for (int i = 0; i < count; ++i)
-            n += factor(i) * fraction((spectrum[i] - mu) / width, seed);
-        return n - electrons;
-    };
-    constexpr double tolerance = 1e-10;
-    auto bisect = [&](bool seed) {
-        double lower = lo, upper = hi;
-        for (int it = 0;
-             it < 20
-             && (residual(lower, seed) > 0 || residual(upper, seed) < 0);
-             ++it) {
-            lower -= 20 * width;
-            upper += 20 * width;
-        }
-        for (int it = 0; it < 300; ++it) {
-            double mid = .5 * lower + .5 * upper;
-            double r = residual(mid, seed);
-            if (fabs(r) <= tolerance)
-                return mid;
-            if (mid == lower || mid == upper || !isfinite(r))
-                break;
-            if (r < 0)
-                lower = mid;
-            else
-                upper = mid;
-        }
-        state->failure = 1;
-        return 0.;
-    };
-    double mu = fixed ? 0. : bisect(mp1);
-    if (mp1) {
-        // QE efermig minimizes the squared count error from a Gaussian
-        // root. Backtrack as on CPU, then retry with a signed bracket.
-        double r = residual(mu, false);
-        for (int it = 0; it < 300 && fabs(r) > tolerance; ++it) {
-            double first = 0, second = 0;
-            for (int i = 0; i < count; ++i) {
-                double x = (spectrum[i] - mu) / width;
-                if (fabs(x) > 40)
-                    continue;
-                double g = factor(i) * gaussian(x);
-                first += g * (1.5 - x * x) / width;
-                second += g * x * (5. - 2 * x * x) / (width * width);
-            }
-            double denominator = fabs(first * first + r * second);
-            if (!(denominator > 0) || !isfinite(denominator))
-                break;
-            double step = r * first / denominator;
-            bool accepted = false;
-            for (int j = 0; j < 30; ++j, step *= .5) {
-                double trial = mu - step;
-                if (!(trial >= lo && trial <= hi))
-                    continue;
-                double next = residual(trial, false);
-                if (fabs(next) < fabs(r)) {
-                    r = next;
-                    mu = trial;
-                    accepted = true;
-                    break;
-                }
-            }
-            if (!accepted)
-                break;
-        }
-        if (fabs(r) > tolerance)
-            mu = bisect(false);
     }
-    state->mu = mu;
-    state->charge = state->magnetization = state->band = state->entropy_energy =
-        0;
-    for (int i = 0; i < count; ++i) {
-        int spin = i / (points * bands), point = i / bands % points;
-        // Eigenvalues are spin-major, consumers walk k-major panels.
-        const int prefix =
-            channels == 1 ? bands : (spin ? electrons - alpha : alpha);
-        const double x = fixed ? 0. : (spectrum[i] - mu) / width;
-        const double occupation =
-            factor(i)
-            * (fixed ? double(i % bands < prefix) : fraction(x, false));
-        occupations[(point * channels + spin) * bands + i % bands] = occupation;
-        state->charge += occupation;
-        if (channels == 2)
-            state->magnetization += spin ? -occupation : occupation;
-        state->band += occupation * spectrum[i];
+};
+
+__global__ void reset_filling(FermiState* state) {
+    state->root = {};
+    state->root.minimum = INFINITY;
+    state->root.maximum = -INFINITY;
+    state->mu = state->band = state->charge = state->magnetization =
+        state->entropy_energy = 0;
+}
+
+using LevelReduce = cub::BlockReduce<double, kBlock>;
+__global__ void validate_levels(Levels levels, FermiState* state) {
+    __shared__ LevelReduce::TempStorage temp;
+    int i = blockIdx.x * kBlock + threadIdx.x;
+    bool valid = i < levels.count();
+    double e = valid ? levels.energy[i] : 0, w = valid ? levels.factor(i) : 0;
+    if (!isfinite(e) || !isfinite(w) || w < 0)
+        atomicCAS(&state->failure, 0, 1);
+    double lo =
+        LevelReduce(temp).Reduce(valid ? e : INFINITY, ::cuda::minimum<>{});
+    __syncthreads();
+    double hi =
+        LevelReduce(temp).Reduce(valid ? e : -INFINITY, ::cuda::maximum<>{});
+    __syncthreads();
+    double capacity = LevelReduce(temp).Sum(w);
+    if (!threadIdx.x) {
+        atomic_extremum<true>(&state->root.minimum, lo);
+        atomic_extremum<false>(&state->root.maximum, hi);
+        atomicAdd(&state->root.capacity, capacity);
+    }
+}
+
+#if CUDART_VERSION >= 12040
+__global__ void start_root(Levels levels, FermiState* state,
+                           cudaGraphConditionalHandle loop) {
+    auto& r = state->root;
+    if (r.capacity < levels.electrons)
+        state->failure = 1;
+    r.minimum -= 10 * levels.width;
+    r.maximum += 10 * levels.width;
+    r.lower = state->mu = r.minimum;
+    r.upper = r.maximum;
+    r.gaussian = levels.mp1();
+    cudaGraphSetConditional(loop, 1);
+}
+
+__global__ void count_levels(Levels levels, FermiState* state) {
+    __shared__ LevelReduce::TempStorage temp;
+    int i = blockIdx.x * kBlock + threadIdx.x;
+    auto& r = state->root;
+    double count = 0, first = 0, second = 0;
+    if (i < levels.count()) {
+        double x = (levels.energy[i] - state->mu) / levels.width;
+        count = levels.factor(i) * levels.fraction(x, r.gaussian);
+        if (r.phase >= FermiState::Root::newton && fabs(x) <= 40) {
+            double g = levels.factor(i) * levels.gaussian(x);
+            first = g * (1.5 - x * x) / levels.width;
+            second = g * x * (5. - 2 * x * x) / (levels.width * levels.width);
+        }
+    }
+    double total = LevelReduce(temp).Sum(count);
+    if (!threadIdx.x)
+        atomicAdd(&r.count, total);
+    if (r.phase >= FermiState::Root::newton) {
+        __syncthreads();
+        first = LevelReduce(temp).Sum(first);
+        __syncthreads();
+        second = LevelReduce(temp).Sum(second);
+        if (!threadIdx.x) {
+            atomicAdd(&r.first, first);
+            atomicAdd(&r.second, second);
+        }
+    }
+}
+
+// QE efermig: seed signed MP1 with a Gaussian root. Accept Newton
+// steps only on decreasing squared error, then retry a signed bracket.
+__global__ void advance_root(Levels levels, FermiState* state,
+                             cudaGraphConditionalHandle loop) {
+    using Root = FermiState::Root;
+    auto& r = state->root;
+    auto& mu = state->mu;
+    double error = r.count - levels.electrons;
+    double first = r.first, second = r.second;
+    r.count = r.first = r.second = 0;
+    if (r.phase == Root::lower_edge || r.phase == Root::upper_edge) {
+        if (r.phase == Root::lower_edge && error <= 0) {
+            mu = r.upper;
+            r.phase = Root::upper_edge;
+            return;
+        }
+        if ((r.phase == Root::lower_edge || error < 0) && r.expansions++ < 20) {
+            mu = r.lower -= 20 * levels.width;
+            r.upper += 20 * levels.width;
+            r.phase = Root::lower_edge;
+            return;
+        }
+        r.phase = Root::bisect;
+        mu = .5 * r.lower + .5 * r.upper;
+        return;
+    }
+    if (fabs(error) <= 1e-10) {
+        if (r.gaussian) {
+            r.gaussian = false;
+            r.phase = Root::newton;
+            r.iterations = 0;
+        } else
+            cudaGraphSetConditional(loop, 0);
+        return;
+    }
+    if (r.phase == Root::bisect) {
+        if (!isfinite(error) || mu == r.lower || mu == r.upper
+            || ++r.iterations >= 300) {
+            state->failure = 1;
+            cudaGraphSetConditional(loop, 0);
+            return;
+        }
+        (error < 0 ? r.lower : r.upper) = mu;
+        mu = .5 * r.lower + .5 * r.upper;
+        return;
+    }
+    if (r.phase == Root::newton || fabs(error) < fabs(r.error)) {
+        double denominator = fabs(first * first + error * second);
+        r.error = error;
+        r.accepted = mu;
+        r.step = error * first / denominator;
+        r.trials =
+            denominator > 0 && isfinite(denominator) && ++r.iterations <= 300
+                ? 0
+                : 30;
+        r.phase = Root::trial;
+    }
+    while (r.trials++ < 30) {
+        mu = r.accepted - r.step;
+        r.step *= .5;
+        if (mu >= r.minimum && mu <= r.maximum)
+            return;
+    }
+    r.phase = Root::lower_edge;
+    r.iterations = r.expansions = 0;
+    mu = r.lower = r.minimum;
+    r.upper = r.maximum;
+}
+#endif
+
+__global__ void assign_levels(Levels levels, double* occupations,
+                              FermiState* state) {
+    __shared__ LevelReduce::TempStorage temp;
+    int i = blockIdx.x * kBlock + threadIdx.x;
+    double occupation = 0, magnetic = 0, band = 0, entropy = 0;
+    if (i < levels.count()) {
+        int spin = i / levels.bands / levels.points,
+            k = i / levels.bands % levels.points, b = i % levels.bands;
+        bool fixed = levels.kind == electronic::Smearing::none;
+        int prefix =
+            levels.channels == 1
+                ? levels.bands
+                : (spin ? levels.electrons - levels.alpha : levels.alpha);
+        double x = fixed ? 0. : (levels.energy[i] - state->mu) / levels.width;
+        occupation = levels.factor(i)
+                     * (fixed ? double(b < prefix) : levels.fraction(x, false));
+        // Spin-major eigenvalues feed k-major derivative panels.
+        occupations[(k * levels.channels + spin) * levels.bands + b] =
+            occupation;
+        if (levels.channels == 2)
+            magnetic = spin ? -occupation : occupation;
+        band = occupation * levels.energy[i];
         double distance = fabs(x);
         if (!fixed && distance <= 40)
-            state->entropy_energy -=
-                width * factor(i)
-                * (mp1 ? .5 * (.5 - x * x) * gaussian(x)
-                       : log1p(exp(-distance))
-                             + distance * fermi_fraction(distance));
+            entropy =
+                -levels.width * levels.factor(i)
+                * (levels.mp1() ? .5 * (.5 - x * x) * levels.gaussian(x)
+                                : log1p(exp(-distance))
+                                      + distance * fermi_fraction(distance));
     }
+    auto accumulate = [&](double value, double* output) {
+        double sum = LevelReduce(temp).Sum(value);
+        if (!threadIdx.x)
+            atomicAdd(output, sum);
+        __syncthreads();
+    };
+    accumulate(occupation, &state->charge);
+    accumulate(magnetic, &state->magnetization);
+    accumulate(band, &state->band);
+    accumulate(entropy, &state->entropy_energy);
+}
+__global__ void check_filling(FermiState* state, int electrons) {
     if (!isfinite(state->band) || !isfinite(state->entropy_energy)
         || fabs(state->charge - electrons) > 1e-9)
         state->failure = 1;
@@ -404,24 +468,10 @@ __global__ void restore_seeds(const DavidsonState* state, int size,
 // As in DavidsonSolver::step, reserve space only for unconverged
 // directions. Restarting when a full block would overflow discards useful
 // Ritz directions and changes the SCF trajectory near the residual cutoff.
-__global__ void count_expansion(DavidsonState* state, int ng, int bands,
-                                int capacity, const cuDoubleComplex* ritz,
-                                const cuDoubleComplex* hritz,
-                                const double* eps) {
-    if (state->frozen || capacity == ng || state->active + bands <= capacity)
-        return;
-    using Reduction = cub::BlockReduce<double, kBlock>;
-    __shared__ Reduction::TempStorage storage;
-    const int b = blockIdx.x;
-    double sum = 0;
-    for (int i = threadIdx.x; i < ng; i += kBlock) {
-        const auto j = size_t(b) * ng + i;
-        const double x = hritz[j].x - eps[b] * ritz[j].x;
-        const double y = hritz[j].y - eps[b] * ritz[j].y;
-        sum += x * x + y * y;
-    }
-    const double norm2 = Reduction(storage).Sum(sum);
-    if (!threadIdx.x && norm2 > state->tolerance * state->tolerance)
+__global__ void count_expansion(DavidsonState* state, int bands,
+                                const double* residual) {
+    int b = blockIdx.x * kBlock + threadIdx.x;
+    if (b < bands && residual[b] > state->tolerance)
         atomicAdd(&state->expanding, 1);
 }
 
@@ -500,17 +550,13 @@ __global__ void repeat_sweep(const DavidsonState* state,
 }
 #endif
 
-__device__ void rotate_pair(cuDoubleComplex& left, cuDoubleComplex& right,
-                            cuDoubleComplex phase, double cosine, double sine) {
-    const cuDoubleComplex phased{phase.x * right.x - phase.y * right.y,
-                                 phase.x * right.y + phase.y * right.x};
-    right = {sine * left.x + cosine * phased.x,
-             sine * left.y + cosine * phased.y};
-    left = {cosine * left.x - sine * phased.x,
-            cosine * left.y - sine * phased.y};
+#if CUDART_VERSION >= 12040
+void check_projection_solver(cusolverStatus_t status) {
+    if (status != CUSOLVER_STATUS_SUCCESS)
+        throw std::runtime_error("PW projected cuSOLVER error "
+                                 + std::to_string(status));
 }
-
-constexpr int kSmallWidth = 48;
+#endif
 
 /// Davidson panel width: the seeds or eight blocks of bands, whichever is
 /// larger. A problem at most twice that size keeps its whole space, so a
@@ -518,199 +564,6 @@ constexpr int kSmallWidth = 48;
 inline int panel_capacity(int ng, int seeds, int bands) {
     const int base = std::max(seeds, 8 * bands);
     return ng <= 2 * base ? ng : base;
-}
-
-__device__ void parallel_jacobi(const cuDoubleComplex* matrix, int width,
-                                cuDoubleComplex* vectors, double* roots,
-                                DavidsonState* state) {
-    constexpr int stride = kSmallWidth + 1;
-    __shared__ cuDoubleComplex tile[kSmallWidth * stride];
-    const int active = state->active;
-    const int lane = threadIdx.x % 32, pair = threadIdx.x / 32;
-    for (int index = threadIdx.x; index < active * active;
-         index += blockDim.x) {
-        const int row = index % active, col = index / active;
-        tile[col * stride + row] = matrix[col * width + row];
-    }
-    __syncthreads();
-    const int ring = active - 1 + (active % 2);
-    for (int sweep = 0; sweep < 48; ++sweep) {
-        bool changed = false;
-        for (int round = 0; round < ring; ++round) {
-            const int first = (round + pair) % ring;
-            const int second = pair ? (round + ring - pair) % ring : ring;
-            const bool valid = pair <= ring / 2 && second < active;
-            double cosine = 1, sine = 0;
-            cuDoubleComplex phase{};
-            if (valid) {
-                const auto entry = tile[second * stride + first];
-                const double magnitude = hypot(entry.x, entry.y);
-                const double low = tile[first * stride + first].x;
-                const double high = tile[second * stride + second].x;
-                if (!isfinite(magnitude)) {
-                    if (!lane)
-                        atomicExch(&state->failure, -1);
-                } else if (magnitude >= 1e-14) {
-                    changed = true;
-                    const double gap = .5 * (high - low);
-                    const double tangent =
-                        magnitude
-                        / (gap + copysign(hypot(gap, magnitude), gap));
-                    cosine = rsqrt(1 + tangent * tangent);
-                    sine = tangent * cosine;
-                    phase = {entry.x / magnitude, -entry.y / magnitude};
-                    __syncwarp();
-                    if (!lane) {
-                        tile[first * stride + first] = {
-                            low - tangent * magnitude, 0};
-                        tile[second * stride + second] = {
-                            high + tangent * magnitude, 0};
-                        tile[second * stride + first] =
-                            tile[first * stride + second] = {0, 0};
-                    }
-                    for (int row = lane; row < active; row += 32) {
-                        rotate_pair(vectors[first * width + row],
-                                    vectors[second * width + row], phase,
-                                    cosine, sine);
-                        if (row != first && row != second)
-                            rotate_pair(tile[first * stride + row],
-                                        tile[second * stride + row], phase,
-                                        cosine, sine);
-                    }
-                }
-            }
-            __syncthreads();
-            if (sine != 0) {
-                for (int col = lane; col < active; col += 32)
-                    if (col != first && col != second)
-                        rotate_pair(tile[col * stride + first],
-                                    tile[col * stride + second],
-                                    {phase.x, -phase.y}, cosine, sine);
-            }
-            __syncthreads();
-        }
-        if (!__syncthreads_or(changed))
-            break;
-        if (sweep == 47 && !threadIdx.x && !state->failure)
-            state->failure = -2;
-    }
-    if (threadIdx.x < active)
-        roots[threadIdx.x] = tile[threadIdx.x * (stride + 1)].x;
-}
-
-__device__ void serial_jacobi(cuDoubleComplex* matrix, int width,
-                              cuDoubleComplex* vectors, double* roots,
-                              DavidsonState* state) {
-    const int active = state->active;
-    const int lane = threadIdx.x;
-    __shared__ double cosine, sine;
-    __shared__ cuDoubleComplex phase;
-    __shared__ int changed, rotate;
-    for (int sweep = 0; sweep < 48; ++sweep) {
-        if (!lane)
-            changed = 0;
-        __syncthreads();
-        for (int first = 0; first < active - 1; ++first) {
-            for (int second = first + 1; second < active; ++second) {
-                if (!lane) {
-                    const auto entry = matrix[second * width + first];
-                    const double magnitude = hypot(entry.x, entry.y);
-                    rotate = magnitude >= 1e-14;
-                    if (!isfinite(magnitude))
-                        state->failure = -1;
-                    if (rotate) {
-                        changed = 1;
-                        phase = {entry.x / magnitude, -entry.y / magnitude};
-                        auto& low = matrix[first * width + first].x;
-                        auto& high = matrix[second * width + second].x;
-                        const double angle =
-                            .5 * atan2(2 * magnitude, high - low);
-                        cosine = cos(angle);
-                        sine = sin(angle);
-                        const double cross = 2 * cosine * sine * magnitude;
-                        const double next =
-                            cosine * cosine * low + sine * sine * high - cross;
-                        high =
-                            sine * sine * low + cosine * cosine * high + cross;
-                        low = next;
-                        matrix[second * width + first] = {0, 0};
-                        matrix[first * width + second] = {0, 0};
-                    }
-                }
-                __syncthreads();
-                if (rotate) {
-                    for (int row = lane; row < active; row += blockDim.x) {
-                        rotate_pair(vectors[first * width + row],
-                                    vectors[second * width + row], phase,
-                                    cosine, sine);
-                        if (row == first || row == second)
-                            continue;
-                        auto& left = matrix[first * width + row];
-                        auto& right = matrix[second * width + row];
-                        rotate_pair(left, right, phase, cosine, sine);
-                        matrix[row * width + first] = {left.x, -left.y};
-                        matrix[row * width + second] = {right.x, -right.y};
-                    }
-                }
-                __syncthreads();
-            }
-        }
-        if (!changed)
-            break;
-        __syncthreads();
-    }
-    if (!lane && changed && !state->failure)
-        state->failure = -2;
-    for (int col = lane; col < active; col += blockDim.x)
-        roots[col] = matrix[col * width + col].x;
-}
-
-template <bool Small>
-__global__ __launch_bounds__(Small ? 768 : 128) void diagonalize_projection(
-    cuDoubleComplex* matrix, int width, cuDoubleComplex* vectors, double* roots,
-    int bands, DavidsonState* state) {
-    if (state->frozen || state->failure)
-        return;
-    const int active = state->active;
-    const int lane = threadIdx.x;
-    for (int index = lane; index < width * width; index += blockDim.x) {
-        const int row = index % width, col = index / width;
-        vectors[index] = {double(row == col && row < active), 0};
-        if (row > col) {
-            const auto upper = matrix[row * width + col];
-            matrix[index] = {upper.x, -upper.y};
-        } else if (row == col) {
-            matrix[index].y = 0;
-        }
-    }
-    __syncthreads();
-    if constexpr (Small)
-        parallel_jacobi(matrix, width, vectors, roots, state);
-    else
-        serial_jacobi(matrix, width, vectors, roots, state);
-    __shared__ int selected;
-    __syncthreads();
-    for (int band = 0; band < bands; ++band) {
-        if (!lane) {
-            selected = band;
-            for (int col = band; col < active; ++col) {
-                if (!isfinite(roots[col]) && !state->failure)
-                    state->failure = -3;
-                if (roots[col] < roots[selected])
-                    selected = col;
-            }
-            const double value = roots[selected];
-            roots[selected] = roots[band];
-            roots[band] = value;
-        }
-        __syncthreads();
-        for (int row = lane; row < active; row += blockDim.x) {
-            const auto value = vectors[selected * width + row];
-            vectors[selected * width + row] = vectors[band * width + row];
-            vectors[band * width + row] = value;
-        }
-        __syncthreads();
-    }
 }
 
 __global__ void commit_ritz(const DavidsonState* state, int ng, int bands,
@@ -725,20 +578,23 @@ __global__ void commit_ritz(const DavidsonState* state, int ng, int bands,
         committed[index] = trial[index];
 }
 
-__global__ void accept_direction(const double* norms, DavidsonState* state,
+__global__ void accept_direction(const double* residual, int bands,
+                                 const double* projected, DavidsonState* state,
                                  int capacity) {
     state->destination = -1;
     if (state->failure || state->frozen || state->active == capacity)
         return;
-    if (!isfinite(norms[0]) || !isfinite(norms[1]) || !isfinite(norms[2])) {
+    if (!isfinite(residual[0]) || !isfinite(residual[bands])
+        || !isfinite(*projected)) {
         state->failure = -3;
         return;
     }
-    if (state->predicting && norms[0] > .01)
+    if (state->predicting && residual[0] > .01)
         state->poor = true;
     // As on the CPU, only the normalized, twice-projected norm decides
     // independence; the raw preconditioned size only has to be nonzero.
-    if (norms[0] > state->tolerance && norms[1] > 0 && norms[2] >= 1e-12)
+    if (residual[0] > state->tolerance && residual[bands] > 0
+        && *projected >= 1e-12)
         state->destination = state->active++;
 }
 
@@ -770,6 +626,7 @@ __global__ void append_images(int ng, const int* destinations,
 }
 
 __global__ void finish_round(DavidsonState* state, int bands) {
+    state->bound = 0;
     state->expanding = 0;
     state->predicting = false;
     if (state->poor) {
@@ -782,32 +639,54 @@ __global__ void finish_round(DavidsonState* state, int bands) {
     state->previous = state->active;
 }
 
-/// R = Hψ − ε·ψ
-__global__ void k_residual(const cufftDoubleComplex* __restrict__ hpsi,
-                           const cufftDoubleComplex* __restrict__ psi,
-                           const double* eps, int ng,
-                           cufftDoubleComplex* __restrict__ r) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < ng) {
-        r[i].x = hpsi[i].x - *eps * psi[i].x;
-        r[i].y = hpsi[i].y - *eps * psi[i].y;
+// One block per G tile and band. The same pass certifies the final
+// orbitals (no kinetic diagonal) or builds the next correction panel.
+__global__ void panel_residual(const cuDoubleComplex* hpsi,
+                               const cuDoubleComplex* psi, const double* eps,
+                               const double* kinetic, int ng, int bands,
+                               cuDoubleComplex* direction, double* norms) {
+    int g = blockIdx.x * kBlock + threadIdx.x;
+    double r2 = 0, d2 = 0;
+    if (g < ng) {
+        int b = blockIdx.y;
+        size_t index = size_t(b) * ng + g;
+        auto c = psi[index], h = hpsi[index];
+        cuDoubleComplex r{h.x - eps[b] * c.x, h.y - eps[b] * c.y};
+        r2 = r.x * r.x + r.y * r.y;
+        if (kinetic) {
+            double denom = kinetic[g] - eps[b];
+            if (fabs(denom) < 1e-2)
+                denom = denom >= 0 ? 1e-2 : -1e-2;
+            double scale = -1. / denom;
+            c = direction[index] = {scale * r.x, scale * r.y};
+        }
+        d2 = c.x * c.x + c.y * c.y;
+    }
+    __shared__ LevelReduce::TempStorage temp;
+    r2 = LevelReduce(temp).Sum(r2);
+    __syncthreads();
+    d2 = LevelReduce(temp).Sum(d2);
+    if (!threadIdx.x) {
+        atomicAdd(norms + blockIdx.y, r2);
+        atomicAdd(norms + bands + blockIdx.y, d2);
     }
 }
+__global__ void norm_roots(double* norms, int count) {
+    int i = blockIdx.x * kBlock + threadIdx.x;
+    if (i < count)
+        norms[i] = sqrt(norms[i]);
+}
 
-/// δ = −R / (T(G) − ε), damped near degeneracy (same policy as CPU).
-__global__ void k_precondition(cufftDoubleComplex* __restrict__ r,
-                               const double* __restrict__ tg, const double* eps,
-                               int ng) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < ng) {
-        double denom = tg[i] - *eps;
-        // Clamp keeps the T(G) ~ eps crossing from amplifying noise.
-        if (fabs(denom) < 1e-2)
-            denom = (denom >= 0 ? 1e-2 : -1e-2);
-        double inv = -1.0 / denom;
-        r[i].x *= inv;
-        r[i].y *= inv;
-    }
+void residual_norms(const cuDoubleComplex* hpsi, const cuDoubleComplex* psi,
+                    const double* eps, const double* kinetic, int ng, int bands,
+                    cuDoubleComplex* direction, double* norms,
+                    cudaStream_t stream) {
+    ATV_CUDA_CHECK(
+        cudaMemsetAsync(norms, 0, 2 * bands * sizeof(double), stream));
+    panel_residual<<<dim3(n_blocks(ng), bands), kBlock, 0, stream>>>(
+        hpsi, psi, eps, kinetic, ng, bands, direction, norms);
+    norm_roots<<<n_blocks(2 * bands), kBlock, 0, stream>>>(norms, 2 * bands);
+    ATV_CUDA_CHECK(cudaGetLastError());
 }
 
 /// β_{j}(G_i) = (4π/√Ω)·(−i)^l·Y_lm(Ĝ)·f_l(G)·exp(−iG·R_a), column-major
@@ -957,8 +836,7 @@ DeviceBandSolver::DeviceBandSolver(int fft_nx, int fft_ny, int fft_nz,
                          "Davidson workspace");
         d_grid_ = device_alloc<cufftDoubleComplex>(size_t(nr_) * n_bands_);
         d_destinations_ = device_alloc<int>(n_bands_);
-        d_nrm_ = device_alloc<double>(3 + n_bands_);
-        d_inv_ = device_alloc<double>(2);
+        d_nrm_ = device_alloc<double>(1 + 3 * n_bands_);
         d_state_ = device_alloc<unsigned char>(sizeof(DavidsonState));
         d_spectrum_ = device_alloc<double>(n_bands_);
     } catch (...) {
@@ -1027,11 +905,17 @@ void DeviceBandSolver::release() noexcept {
     device_free(d_hdelta_);
     device_free(d_hs_);
     device_free(d_eig_);
-    device_free(d_evd_work_);
+#if CUDART_VERSION >= 12040
+    device_free(d_eigen_work_);
+    device_free(d_info_);
+    if (params_)
+        cusolverDnDestroyParams(params_);
+    if (solver_)
+        cusolverDnDestroy(solver_);
+#endif
     device_free(d_work_);
     device_free(d_ovlp_);
     device_free(d_nrm_);
-    device_free(d_inv_);
     device_free(d_state_);
     device_free(d_levels_);
     device_free(d_fermi_);
@@ -1330,7 +1214,7 @@ void DeviceBandSolver::ensure_subspace_capacity(int ng, int cap) {
     device_free(d_hdelta_);
     device_free(d_hs_);
     device_free(d_eig_);
-    device_free(d_evd_work_);
+
     device_free(d_work_);
     device_free(d_ovlp_);
     cap_sub_ = std::max(cap, cap_sub_);
@@ -1345,11 +1229,30 @@ void DeviceBandSolver::ensure_subspace_capacity(int ng, int cap) {
     d_hritz_ = device_alloc<cufftDoubleComplex>(ngs * n_bands_);
     d_hs_ = device_alloc<cufftDoubleComplex>(static_cast<size_t>(cap) * cap);
     d_eig_ = device_alloc<double>(cap);
-    d_work_ = device_alloc<cufftDoubleComplex>(ngs);
-    d_ovlp_ = device_alloc<cufftDoubleComplex>(cap);
+    d_work_ = device_alloc<cufftDoubleComplex>(ngs * n_bands_);
+    d_ovlp_ = device_alloc<cufftDoubleComplex>(size_t(cap) * n_bands_);
 
-    d_evd_work_ =
-        device_alloc<cufftDoubleComplex>(static_cast<size_t>(cap) * cap);
+#if CUDART_VERSION >= 12040
+    if (!solver_) {
+        check_projection_solver(cusolverDnCreate(&solver_));
+        check_projection_solver(cusolverDnSetStream(solver_, stream_));
+        check_projection_solver(cusolverDnCreateParams(&params_));
+        d_info_ = device_alloc<int>(1);
+    }
+    size_t host = 0, bytes = 0;
+    check_projection_solver(cusolverDnXsyevBatched_bufferSize(
+        solver_, params_, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_UPPER, cap,
+        CUDA_C_64F, d_hs_, cap, CUDA_R_64F, d_eig_, CUDA_C_64F, &bytes, &host,
+        1));
+    if (host)
+        throw std::runtime_error(
+            "PW projection requires device-only workspace");
+    if (bytes > eigen_bytes_) {
+        device_free(d_eigen_work_);
+        d_eigen_work_ = device_alloc<unsigned char>(bytes);
+        eigen_bytes_ = bytes;
+    }
+#endif
 }
 
 void DeviceBandSolver::inverse_panel(const cufftDoubleComplex* psi,
@@ -1459,10 +1362,6 @@ void DeviceBandSolver::initialize_panel(int max_iter, double tolerance,
     initialize<<<1, 1, 0, stream_>>>(state, n_sub0_ + guess_count, rounds,
                                      tolerance, n_sub0_, guess_count, scf,
                                      adaptive);
-    ATV_CUDA_CHECK(cudaMemsetAsync(d_evd_work_, 0,
-                                   static_cast<size_t>(capacity) * capacity
-                                       * sizeof(cufftDoubleComplex),
-                                   stream_));
     const auto bytes = static_cast<size_t>(ng) * sizeof(cufftDoubleComplex);
     ATV_CUDA_CHECK(cudaMemsetAsync(d_ritz_, 0, nb * bytes, stream_));
     ATV_CUDA_CHECK(
@@ -1493,10 +1392,10 @@ void DeviceBandSolver::initialize_panel(int max_iter, double tolerance,
                                          1),
                              "Zgemv guess project-out");
             }
-            check_cublas(cublasDznrm2(blas_dev_, ng, column, 1, d_nrm_ + 3 + b),
+            check_cublas(cublasDznrm2(blas_dev_, ng, column, 1, d_nrm_ + 1 + b),
                          "Dznrm2 guess");
             k_normalize<<<n_blocks(ng), kBlock, 0, stream_>>>(
-                column, d_nrm_ + 3 + b, ng, kSeedCutoff);
+                column, d_nrm_ + 1 + b, ng, kSeedCutoff);
             ATV_CUDA_CHECK(cudaGetLastError());
         }
     }
@@ -1529,9 +1428,67 @@ void DeviceBandSolver::fill_fermi(const double* spectrum, double* occupations,
         || bands > INT_MAX / channels / points || electrons > 2LL * bands
         || !valid)
         throw std::invalid_argument("invalid PW spectrum or width");
-    fill_spectrum<<<1, 1, 0, stream>>>(spectrum, occupations, state, bands,
-                                       channels, electrons, width, filling,
-                                       alpha, points, weights);
+    Levels levels{spectrum,  weights, bands, channels, points,
+                  electrons, alpha,   width, filling};
+    int blocks = n_blocks(bands * channels * points);
+    reset_filling<<<1, 1, 0, stream>>>(state);
+    validate_levels<<<blocks, kBlock, 0, stream>>>(levels, state);
+    if (!fixed) {
+#if CUDART_VERSION >= 12040
+        cudaStreamCaptureStatus status;
+        cudaGraph_t graph{};
+        ATV_CUDA_CHECK(cudaStreamGetCaptureInfo(
+            stream, &status, nullptr, &graph, nullptr, nullptr, nullptr));
+        // Standalone fill calls own a temporary graph. SCF and derivatives
+        // append the same WHILE directly to their setup-time capture.
+        bool standalone = status == cudaStreamCaptureStatusNone;
+        if (standalone) {
+            ATV_CUDA_CHECK(cudaGraphCreate(&graph, 0));
+            ATV_CUDA_CHECK(cudaStreamBeginCaptureToGraph(
+                stream, graph, nullptr, nullptr, 0,
+                cudaStreamCaptureModeThreadLocal));
+        }
+        cudaGraphConditionalHandle handle;
+        ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
+            &handle, graph, 0, cudaGraphCondAssignDefault));
+        start_root<<<1, 1, 0, stream>>>(levels, state, handle);
+        const cudaGraphNode_t* tails = nullptr;
+        size_t count = 0;
+        ATV_CUDA_CHECK(cudaStreamGetCaptureInfo(
+            stream, &status, nullptr, nullptr, &tails, nullptr, &count));
+        cudaGraphNodeParams params{};
+        params.type = cudaGraphNodeTypeConditional;
+        params.conditional.type = cudaGraphCondTypeWhile;
+        params.conditional.size = 1;
+        params.conditional.handle = handle;
+        cudaGraphNode_t node;
+        ATV_CUDA_CHECK(
+            cudaGraphAddNode(&node, graph, tails, nullptr, count, &params));
+        cudaGraph_t captured{};
+        ATV_CUDA_CHECK(cudaStreamEndCapture(stream, &captured));
+        ATV_CUDA_CHECK(cudaStreamBeginCaptureToGraph(
+            stream, params.conditional.phGraph_out[0], nullptr, nullptr, 0,
+            cudaStreamCaptureModeThreadLocal));
+        count_levels<<<blocks, kBlock, 0, stream>>>(levels, state);
+        advance_root<<<1, 1, 0, stream>>>(levels, state, handle);
+        ATV_CUDA_CHECK(cudaStreamEndCapture(stream, &captured));
+        if (standalone) {
+            cudaGraphExec_t exec{};
+            ATV_CUDA_CHECK(cudaGraphInstantiate(&exec, graph, 0));
+            ATV_CUDA_CHECK(cudaGraphLaunch(exec, stream));
+            ATV_CUDA_CHECK(cudaGraphExecDestroy(exec));
+            ATV_CUDA_CHECK(cudaGraphDestroy(graph));
+        } else {
+            ATV_CUDA_CHECK(cudaStreamBeginCaptureToGraph(
+                stream, graph, &node, nullptr, 1,
+                cudaStreamCaptureModeThreadLocal));
+        }
+#else
+        throw std::runtime_error("PW smearing graph requires CUDA 12.4");
+#endif
+    }
+    assign_levels<<<blocks, kBlock, 0, stream>>>(levels, occupations, state);
+    check_filling<<<1, 1, 0, stream>>>(state, electrons);
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 
@@ -1823,100 +1780,81 @@ void DeviceBandSolver::enqueue_sweep() {
                     reinterpret_cast<const cuDoubleComplex*>(d_hsub_), ng,
                     &c_zero, reinterpret_cast<cuDoubleComplex*>(d_hs_), n_sub),
         "Zgemm V^H HV");
-    exclude_dependent<<<n_blocks(nb), kBlock, 0, stream_>>>(state, d_hs_, n_sub,
-                                                            d_nrm_ + 3);
-    ATV_CUDA_CHECK(cudaGetLastError());
-    if (n_sub <= kSmallWidth)
-        diagonalize_projection<true><<<1, 32 * ((n_sub + 1) / 2), 0, stream_>>>(
-            d_hs_, n_sub, d_evd_work_, d_eig_, nb, state);
-    else
-        diagonalize_projection<false><<<1, 128, 0, stream_>>>(
-            d_hs_, n_sub, d_evd_work_, d_eig_, nb, state);
+    projection_bound<<<n_blocks(n_sub * n_sub), kBlock, 0, stream_>>>(
+        state, d_hs_, n_sub);
+    pad_projection<<<n_blocks(n_sub * n_sub), kBlock, 0, stream_>>>(
+        state, d_hs_, n_sub, d_nrm_ + 1);
+#if CUDART_VERSION >= 12040
+    check_projection_solver(cusolverDnXsyevBatched(
+        solver_, params_, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_UPPER,
+        n_sub, CUDA_C_64F, d_hs_, n_sub, CUDA_R_64F, d_eig_, CUDA_C_64F,
+        d_eigen_work_, eigen_bytes_, nullptr, 0, d_info_, 1));
+    check_roots<<<n_blocks(nb), kBlock, 0, stream_>>>(state, d_eig_, nb,
+                                                      d_info_);
+#else
+    throw std::runtime_error("PW projection requires CUDA 12.4");
+#endif
     ATV_CUDA_CHECK(cudaGetLastError());
 
     // ritz = V·X ; H·ritz = (HV)·X (H is linear, so no re-apply needed)
     check_cublas(
         cublasZgemm(blas_, CUBLAS_OP_N, CUBLAS_OP_N, ng, nb, n_sub, &c_one,
                     reinterpret_cast<const cuDoubleComplex*>(d_sub_), ng,
-                    reinterpret_cast<const cuDoubleComplex*>(d_evd_work_),
-                    n_sub, &c_zero,
-                    reinterpret_cast<cuDoubleComplex*>(d_trial_), ng),
+                    reinterpret_cast<const cuDoubleComplex*>(d_hs_), n_sub,
+                    &c_zero, reinterpret_cast<cuDoubleComplex*>(d_trial_), ng),
         "Zgemm ritz");
     check_cublas(
         cublasZgemm(blas_, CUBLAS_OP_N, CUBLAS_OP_N, ng, nb, n_sub, &c_one,
                     reinterpret_cast<const cuDoubleComplex*>(d_hsub_), ng,
-                    reinterpret_cast<const cuDoubleComplex*>(d_evd_work_),
-                    n_sub, &c_zero,
-                    reinterpret_cast<cuDoubleComplex*>(d_hritz_), ng),
+                    reinterpret_cast<const cuDoubleComplex*>(d_hs_), n_sub,
+                    &c_zero, reinterpret_cast<cuDoubleComplex*>(d_hritz_), ng),
         "Zgemm Hritz");
 
     commit_ritz<<<n_blocks(ng * nb), kBlock, 0, stream_>>>(
         state, ng, nb, d_trial_, d_eig_, d_ritz_, d_spectrum_);
     ATV_CUDA_CHECK(cudaGetLastError());
-    count_expansion<<<nb, kBlock, 0, stream_>>>(state, ng, nb, capacity,
-                                                d_ritz_, d_hritz_, d_eig_);
+    double* norms = d_nrm_ + 1 + nb;
+    residual_norms(d_hritz_, d_ritz_, d_eig_, d_tg_, ng, nb, d_work_, norms,
+                   stream_);
+    count_expansion<<<n_blocks(nb), kBlock, 0, stream_>>>(state, nb, norms);
     restart_panel<<<n_blocks(capacity * ng), kBlock, 0, stream_>>>(
         state, ng, nb, capacity, d_ritz_, d_hritz_, d_sub_, d_hsub_);
     prepare_expansion<<<1, 1, 0, stream_>>>(state, ng, nb, capacity);
-    const auto direction_norm = [&](double* norm, double* inverse) {
-        if (ng <= 16 * kBlock) {
-            short_direction_norm<<<1, kBlock, 0, stream_>>>(d_work_, ng, norm,
-                                                            inverse != nullptr);
-            ATV_CUDA_CHECK(cudaGetLastError());
-            return;
-        }
-        check_cublas(cublasDznrm2(blas_dev_, ng, d_work_, 1, norm),
-                     "Dznrm2 Davidson direction");
-        if (inverse) {
-            k_safe_reciprocal<<<1, 1, 0, stream_>>>(norm, inverse);
-            ATV_CUDA_CHECK(cudaGetLastError());
-            check_cublas(cublasZdscal(blas_dev_, ng, inverse, d_work_, 1),
-                         "Zdscal Davidson direction");
-        }
-    };
+    k_normalize<<<dim3(n_blocks(ng), nb), kBlock, 0, stream_>>>(d_work_,
+                                                                norms + nb, ng);
+    // Twice project the full correction panel against the retained basis.
+    for (int pass = 0; pass < 2; ++pass) {
+        check_cublas(cublasZgemm(blas_, CUBLAS_OP_C, CUBLAS_OP_N, capacity, nb,
+                                 ng, &c_one, d_sub_, ng, d_work_, ng, &c_zero,
+                                 d_ovlp_, capacity),
+                     "Zgemm basis overlap");
+        check_cublas(cublasZgemm(blas_, CUBLAS_OP_N, CUBLAS_OP_N, ng, nb,
+                                 capacity, &c_mone, d_sub_, ng, d_ovlp_,
+                                 capacity, &c_one, d_work_, ng),
+                     "Zgemm basis projection");
+    }
+    // Intra-panel rank decisions depend on previously accepted directions.
+    // Rejected columns in trial are zero and contribute no projection.
     for (int b = 0; b < nb; ++b) {
-        const int width = capacity;
-        const double* eps = d_eig_ + b;
-        k_residual<<<n_blocks(ng), kBlock, 0, stream_>>>(
-            d_hritz_ + static_cast<size_t>(b) * ng,
-            d_ritz_ + static_cast<size_t>(b) * ng, eps, ng, d_work_);
-        ATV_CUDA_CHECK(cudaGetLastError());
-
-        direction_norm(d_nrm_, nullptr);
-
-        k_precondition<<<n_blocks(ng), kBlock, 0, stream_>>>(d_work_, d_tg_,
-                                                             eps, ng);
-        ATV_CUDA_CHECK(cudaGetLastError());
-
-        // Normalize first (scale-free drop threshold), then TWO
-        // Gram-Schmidt passes — same policy as the CPU solver:
-        // one pass loses orthogonality at large n_sub and the
-        // standard Rayleigh-Ritz drifts below the spectrum.
-        direction_norm(d_nrm_ + 1, d_inv_);
-        for (int pass = 0; pass < 2; ++pass) {
-            check_cublas(
-                cublasZgemv(
-                    blas_, CUBLAS_OP_C, ng, width, &c_one,
-                    reinterpret_cast<const cuDoubleComplex*>(d_sub_), ng,
-                    reinterpret_cast<const cuDoubleComplex*>(d_work_), 1,
-                    &c_zero, reinterpret_cast<cuDoubleComplex*>(d_ovlp_), 1),
-                "Zgemv ovlp");
-            check_cublas(
-                cublasZgemv(
-                    blas_, CUBLAS_OP_N, ng, width, &c_mone,
-                    reinterpret_cast<const cuDoubleComplex*>(d_sub_), ng,
-                    reinterpret_cast<const cuDoubleComplex*>(d_ovlp_), 1,
-                    &c_one, reinterpret_cast<cuDoubleComplex*>(d_work_), 1),
-                "Zgemv project-out");
+        auto* delta = d_work_ + size_t(b) * ng;
+        for (int pass = 0; b && pass < 2; ++pass) {
+            check_cublas(cublasZgemv(blas_, CUBLAS_OP_C, ng, b, &c_one,
+                                     d_trial_, ng, delta, 1, &c_zero, d_ovlp_,
+                                     1),
+                         "Zgemv direction overlap");
+            check_cublas(cublasZgemv(blas_, CUBLAS_OP_N, ng, b, &c_mone,
+                                     d_trial_, ng, d_ovlp_, 1, &c_one, delta,
+                                     1),
+                         "Zgemv direction projection");
         }
-
-        direction_norm(d_nrm_ + 2, d_inv_ + 1);
-
-        accept_direction<<<1, 1, 0, stream_>>>(d_nrm_, state, capacity);
+        check_cublas(cublasDznrm2(blas_dev_, ng, delta, 1, d_nrm_),
+                     "Dznrm2 correction");
+        k_normalize<<<n_blocks(ng), kBlock, 0, stream_>>>(delta, d_nrm_, ng);
+        accept_direction<<<1, 1, 0, stream_>>>(norms + b, nb, d_nrm_, state,
+                                               capacity);
         append_direction<<<n_blocks(ng), kBlock, 0, stream_>>>(
-            state, ng, d_work_, d_trial_ + size_t(b) * ng, d_destinations_ + b,
+            state, ng, delta, d_trial_ + size_t(b) * ng, d_destinations_ + b,
             d_sub_);
-        ATV_CUDA_CHECK(cudaGetLastError());
     }
     apply_h(d_trial_, d_hdelta_, nb);
     append_images<<<dim3(n_blocks(ng), nb), kBlock, 0, stream_>>>(
@@ -2181,31 +2119,21 @@ void DeviceBandSolver::accumulate_nl_forces(double weight, int n_atoms,
 
 namespace ATV::cuda::pw::internal {
 namespace {
-// Legal in-place update: one read/write H/R range, disjoint from psi.
-__global__ void
-final_residual_in_place(cufftDoubleComplex* hpsi,
-                        const cufftDoubleComplex* __restrict__ psi,
-                        const double* eps, int ng) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < ng) {
-        const auto h = hpsi[i], c = psi[i];
-        hpsi[i] = {h.x - *eps * c.x, h.y - *eps * c.y};
-    }
+__global__ void reset_status(const DavidsonState* panel, FinalBandStatus* out) {
+    *out = {!panel->failure, 0., 0.};
 }
-__global__ void certify_bands(const DavidsonState* panel, const double* norms,
-                              int bands, double tolerance,
+__global__ void certify_bands(const double* norms, int bands, double tolerance,
                               FinalBandStatus* out) {
-    FinalBandStatus result{!panel->failure, 0., 0.};
-    for (int band = 0; band < bands; ++band) {
-        const double residual = norms[band], norm = norms[bands + band];
-        const double error = fabs(norm * norm - 1.);
-        result.max_residual_ha = fmax(result.max_residual_ha, residual);
-        result.max_normalization_error =
-            fmax(result.max_normalization_error, error);
-        result.complete &= isfinite(residual) && isfinite(norm)
-                           && residual <= tolerance && error <= 1e-8;
-    }
-    *out = result;
+    int b = blockIdx.x * kBlock + threadIdx.x;
+    if (b >= bands)
+        return;
+    double residual = norms[b], norm = norms[bands + b],
+           error = fabs(norm * norm - 1.);
+    if (!isfinite(residual) || !isfinite(norm) || residual > tolerance
+        || error > 1e-8)
+        atomicAnd(&out->complete, 0);
+    atomic_max_nonneg(&out->max_residual_ha, residual);
+    atomic_max_nonneg(&out->max_normalization_error, error);
 }
 } // namespace
 
@@ -2224,10 +2152,10 @@ void DeviceBandSolver::enqueue_final_bands(FinalBandDestination out,
     enqueue_solve(cpu::pw::internal::kFinalSolveSweeps,
                   cpu::pw::internal::final_band_solve_target(tolerance), trial);
     enqueue_norms(out);
-    certify_bands<<<1, 1, 0, stream_>>>(
-        reinterpret_cast<DavidsonState*>(d_state_), out.device_norms, n_bands_,
-        tolerance, status);
-    ATV_CUDA_CHECK(cudaGetLastError());
+    reset_status<<<1, 1, 0, stream_>>>(
+        reinterpret_cast<DavidsonState*>(d_state_), status);
+    certify_bands<<<n_blocks(n_bands_), kBlock, 0, stream_>>>(
+        out.device_norms, n_bands_, tolerance, status);
     ATV_CUDA_CHECK(cudaMemcpyAsync(spectrum, d_spectrum_,
                                    n_bands_ * sizeof(double),
                                    cudaMemcpyDeviceToDevice, stream_));
@@ -2271,18 +2199,8 @@ DeviceBandSolver::copy_final_bands(FinalBandDestination out,
 
 void DeviceBandSolver::enqueue_norms(FinalBandDestination out) {
     apply_h(d_ritz_, out.residual_work, n_bands_);
-    for (int b = 0; b < n_bands_; ++b) {
-        const auto offset = static_cast<std::size_t>(b) * ng_;
-        final_residual_in_place<<<n_blocks(ng_), kBlock, 0, stream_>>>(
-            out.residual_work + offset, d_ritz_ + offset, d_spectrum_ + b, ng_);
-        ATV_CUDA_CHECK(cudaGetLastError());
-        check_cublas(cublasDznrm2(blas_dev_, ng_, out.residual_work + offset, 1,
-                                  out.device_norms + b),
-                     "final residual");
-        check_cublas(cublasDznrm2(blas_dev_, ng_, d_ritz_ + offset, 1,
-                                  out.device_norms + n_bands_ + b),
-                     "final norm");
-    }
+    residual_norms(out.residual_work, d_ritz_, d_spectrum_, nullptr, ng_,
+                   n_bands_, nullptr, out.device_norms, stream_);
 }
 
 FinalBandStatus DeviceBandSolver::retrieve_norms(FinalBandDestination out,

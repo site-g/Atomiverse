@@ -7,6 +7,7 @@
 #include "atomiverse/cpu/planewave/qe_units.h"
 #include "atomiverse/cuda/device/allocation.cuh"
 #include "atomiverse/cuda/device/error.cuh"
+#include "atomiverse/cuda/device/launch.cuh"
 #include "atomiverse/cuda/frame/precision.cuh"
 #include "atomiverse/cuda/planewave/internal/frozen_functional_virial.cuh"
 #include "atomiverse/cuda/planewave/internal/grid_map.cuh"
@@ -84,6 +85,12 @@ __global__ void publish_candidate(cuda::Frame target, const double* F,
 }
 } // namespace
 namespace {
+__global__ void reset_certificate(FrozenDerivativeCertificate* out) {
+    *out = {};
+}
+__global__ void reset_domain(FrozenSpinDomainStatus* out) {
+    *out = {{INFINITY, INFINITY}, 0, 0, 1};
+}
 __global__ void certificate_kernel(
     const FrozenOperatorVirial* terms, const double* force,
     const cufftDoubleComplex* reference, const cufftDoubleComplex* current,
@@ -96,9 +103,10 @@ __global__ void certificate_kernel(
     double maxanti = 0, diff = 0;
     int good = 1, unchanged = 1;
     if (want_force)
-        for (int i = t; i < 3 * atoms; i += 256)
+        for (int i = blockIdx.x * block + t; i < 3 * atoms;
+             i += gridDim.x * block)
             good &= isfinite(force[i]) && isfinite(force[i] * force_scale);
-    if (want_stress) {
+    if (want_stress && !blockIdx.x) {
         for (int i = t; i < 70; i += 256) {
             const auto& term = terms[i / 10];
             double v = i % 10 ? term.virial_ha[i % 10 - 1] : term.energy_ha;
@@ -114,7 +122,7 @@ __global__ void certificate_kernel(
                 isfinite(w * hartree_ev) && isfinite(w * hartree_ev / volume);
         }
     }
-    for (int i = t; i < ng0; i += 256) {
+    for (int i = blockIdx.x * block + t; i < ng0; i += gridDim.x * block) {
         const auto r = reference[i], c = current[i], o = orbital[i];
         good &= isfinite(r.x) && isfinite(r.y) && isfinite(c.x) && isfinite(c.y)
                 && isfinite(o.x) && isfinite(o.y);
@@ -136,8 +144,13 @@ __global__ void certificate_kernel(
         }
         __syncthreads();
     }
-    if (t == 0)
-        *out = {anti[0], delta[0], finite[0], same[0]};
+    if (t == 0) {
+        if (!blockIdx.x)
+            out->max_antisymmetric_ha = anti[0];
+        atomicAdd(&out->density_mismatch_squared, delta[0]);
+        atomicAnd(&out->finite, finite[0]);
+        atomicAnd(&out->reference_unchanged, same[0]);
+    }
 }
 
 __global__ void spin_domain_kernel(FrozenSpinDomainInput input,
@@ -146,8 +159,9 @@ __global__ void spin_domain_kernel(FrozenSpinDomainInput input,
     __shared__ unsigned violations[256], finite[256];
     double lo[2] = {INFINITY, INFINITY}, zmax = 0;
     unsigned flags = 0, valid = 1;
-    for (std::size_t i = threadIdx.x; i < static_cast<std::size_t>(input.count);
-         i += blockDim.x) {
+    for (std::size_t i = blockIdx.x * block + threadIdx.x;
+         i < static_cast<std::size_t>(input.count);
+         i += gridDim.x * blockDim.x) {
         const double a = input.rho[0][i], b = input.rho[1][i];
         valid &= isfinite(a) && isfinite(b);
         lo[0] = fmin(lo[0], a);
@@ -208,11 +222,13 @@ __global__ void spin_domain_kernel(FrozenSpinDomainInput input,
         }
         __syncthreads();
     }
-    if (threadIdx.x == 0)
-        *output = {{minimum[0][0], minimum[1][0]},
-                   polarization[0],
-                   violations[0],
-                   finite[0]};
+    if (threadIdx.x == 0) {
+        for (int s = 0; s < 2; ++s)
+            atomic_extremum<true>(&output->minimum[s], minimum[s][0]);
+        atomic_max_nonneg(&output->max_abs_zeta, polarization[0]);
+        atomicOr(&output->violations, violations[0]);
+        atomicAnd(&output->finite, finite[0]);
+    }
 }
 struct SpinChargePacket {
     double f_count[2]{}, orbital_charge[2]{}, rho_charge[2]{};
@@ -301,42 +317,54 @@ __global__ void certify_spin_reference(const cufftDoubleComplex* before_a,
             atomicAnd(&packet->reference_unchanged, 0);
     }
 }
-// `fixed` checks the exact 1/0 band-index prefix of fixed filling.
-// FD occupations are probabilities. MP1 weights may be signed.
-__global__ void spin_charge_packet(const cufftDoubleComplex* C, const double* f,
-                                   int ng, int nb, bool fixed, bool mp1,
-                                   bool first, double weight,
-                                   FixedSpinOccupations occupied,
-                                   const cufftDoubleComplex* ra,
-                                   const cufftDoubleComplex* rb, int zero,
-                                   double omega, SpinChargePacket* out) {
-    if (threadIdx.x || blockIdx.x)
-        return;
-    SpinChargePacket v = first ? SpinChargePacket{} : *out;
-    const int count[2] = {occupied.alpha, occupied.beta};
+__global__ void reset_charge(const cufftDoubleComplex* ra,
+                             const cufftDoubleComplex* rb, int zero,
+                             double omega, SpinChargePacket* out) {
+    SpinChargePacket packet{};
     for (int spin = 0; spin < 2; ++spin) {
-        for (int b = 0; b < nb; ++b) {
-            int band = spin * nb + b;
-            double occ = f[band], expected = b < count[spin] ? weight : 0.;
-            v.finite &= isfinite(occ) && (mp1 || (occ >= 0 && occ <= weight));
-            if (fixed)
-                v.prefix_exact &=
-                    __double_as_longlong(occ) == __double_as_longlong(expected);
-            v.f_count[spin] += occ;
-            double norm = 0;
-            for (int g = 0; g < ng; ++g) {
-                auto c = C[std::size_t(band) * ng + g];
-                norm += c.x * c.x + c.y * c.y;
-            }
-            v.orbital_charge[spin] += occ * norm;
-        }
-        auto rho = spin ? rb[zero] : ra[zero];
-        v.rho_charge[spin] = omega * rho.x;
-        v.finite &=
-            isfinite(rho.x) && isfinite(rho.y) && isfinite(v.f_count[spin])
-            && isfinite(v.orbital_charge[spin]) && isfinite(v.rho_charge[spin]);
+        auto rho = (spin ? rb : ra)[zero];
+        packet.rho_charge[spin] = omega * rho.x;
+        packet.finite &= isfinite(packet.rho_charge[spin]) && isfinite(rho.y);
     }
-    *out = v;
+    *out = packet;
+}
+
+// Each row of blocks covers one band of a ragged k-major panel.
+__global__ void spin_charge_packet(const cufftDoubleComplex* C, const double* f,
+                                   const size_t* offsets, const double* weights,
+                                   int nb, bool fixed, bool mp1,
+                                   FixedSpinOccupations occupied,
+                                   SpinChargePacket* out) {
+    const int k = blockIdx.y / (2 * nb), band = blockIdx.y % (2 * nb),
+              spin = band / nb;
+    const int ng = (offsets[k + 1] - offsets[k]) / (2 * nb);
+    const int g = blockIdx.x * block + threadIdx.x;
+    const double occ = f[blockIdx.y];
+    double norm = 0;
+    if (g < ng) {
+        auto c = C[offsets[k] + size_t(band) * ng + g];
+        norm = c.x * c.x + c.y * c.y;
+    }
+    using Reduce = cub::BlockReduce<double, block>;
+    __shared__ Reduce::TempStorage temp;
+    double sum = Reduce(temp).Sum(norm);
+    if (!threadIdx.x) {
+        atomicAdd(&out->orbital_charge[spin], occ * sum);
+        if (!isfinite(occ * sum))
+            atomicAnd(&out->finite, 0);
+        if (!blockIdx.x) {
+            double weight = weights[k];
+            double expected =
+                band % nb < (spin ? occupied.beta : occupied.alpha) ? weight
+                                                                    : 0.;
+            if (!isfinite(occ) || (!mp1 && (occ < 0 || occ > weight)))
+                atomicAnd(&out->finite, 0);
+            if (fixed
+                && __double_as_longlong(occ) != __double_as_longlong(expected))
+                atomicAnd(&out->prefix_exact, 0);
+            atomicAdd(&out->f_count[spin], occ);
+        }
+    }
 }
 } // namespace
 void classify_frozen_spin_domain(FrozenSpinDomainInput input,
@@ -350,7 +378,9 @@ void classify_frozen_spin_domain(FrozenSpinDomainInput input,
                 if (!input.gradient[s][d])
                     throw std::invalid_argument(
                         "spin XC domain gradient shape");
-    spin_domain_kernel<<<1, 256, 0, stream>>>(input, output);
+    reset_domain<<<1, 1, 0, stream>>>(output);
+    spin_domain_kernel<<<grid_size(input.count), block, 0, stream>>>(input,
+                                                                     output);
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 void certify_frozen_derivatives(
@@ -363,7 +393,9 @@ void certify_frozen_derivatives(
         || (ng0 && (!reference || !current || !orbital))
         || (want_force && atoms && !force) || (want_stress && !terms))
         throw std::invalid_argument("certificate shape/input");
-    certificate_kernel<<<1, 256, 0, stream>>>(
+    reset_certificate<<<1, 1, 0, stream>>>(out);
+    certificate_kernel<<<grid_size(std::max(ng0, want_force ? 3 * atoms : 0)),
+                         block, 0, stream>>>(
         terms, force, reference, current, orbital, ng0, atoms, want_force,
         want_stress, out, force_scale, hartree_ev, volume);
     ATV_CUDA_CHECK(cudaGetLastError());
@@ -409,6 +441,7 @@ struct FrozenFunctionalWorkspace::Impl {
     std::vector<double> force_values;
     double* d_spectrum = nullptr;
     double* d_weights = nullptr;
+    size_t* d_offsets = nullptr;
     FinalBandStatus* panel_status = nullptr;
     std::vector<std::size_t> offsets;
     FrozenSpinDomainStatus* device_domain = nullptr;
@@ -661,6 +694,8 @@ struct FrozenFunctionalWorkspace::Impl {
         {
             dC = allocate<cufftDoubleComplex>(offsets.back());
             d_weights = upload(weights);
+            if (polarized)
+                d_offsets = upload(offsets);
             panel_status = allocate<FinalBandStatus>(1);
             residual_work =
                 allocate<cufftDoubleComplex>(std::size_t(ng) * bands);
@@ -707,7 +742,8 @@ struct FrozenFunctionalWorkspace::Impl {
                 spin_xc.epsilon = allocate<double>(quad->nr());
                 spin_xc.energy = allocate<double>(1);
                 spin_xc.energy_partials = allocate<double>(256);
-                spin_xc.virial_partials = allocate<double>(6 * 256);
+                spin_xc.virial_partials =
+                    allocate<double>(6 * virial_blocks(quad->nr()));
                 spin_xc.output = terms + 4;
                 if (cpu::xc::is_gga(functional)) {
                     spin_xc.derivative = allocate<cufftDoubleComplex>(ng0);
@@ -727,8 +763,8 @@ struct FrozenFunctionalWorkspace::Impl {
                       allocate<double>(quad->nr()),
                       allocate<double>(1),
                       allocate<double>(256),
-                      allocate<double>(cpu::xc::is_gga(functional) ? 6 * 256
-                                                                   : 256),
+                      allocate<double>((cpu::xc::is_gga(functional) ? 6 : 1)
+                                       * virial_blocks(quad->nr())),
                       terms + 4};
                 if (cpu::xc::is_gga(functional)) {
                     gga = {xc.scaled_density,
@@ -932,14 +968,14 @@ struct FrozenFunctionalWorkspace::Impl {
             rho_ref_spin[0], rho_ref_spin[1], view.rho[0], view.rho[1], ng0,
             device_certificate);
         ATV_CUDA_CHECK(cudaGetLastError());
-        for (std::size_t k = 0; k < weights.size(); ++k)
-            spin_charge_packet<<<1, 1, 0, stream>>>(
-                dC + offsets[k], df + k * packed_bands, geometries[k].q.count,
-                bands, fixed_spin.has_value(),
-                filling == electronic::Smearing::methfessel_paxton, k == 0,
-                weights[k], fixed_spin.value_or(FixedSpinOccupations{}),
-                rho_orb_spin[0], rho_orb_spin[1], zero_index, volume_bohr,
-                device_spin_charge);
+        reset_charge<<<1, 1, 0, stream>>>(rho_orb_spin[0], rho_orb_spin[1],
+                                          zero_index, volume_bohr,
+                                          device_spin_charge);
+        spin_charge_packet<<<dim3(grid_size(ng), weights.size() * packed_bands),
+                             block, 0, stream>>>(
+            dC, df, d_offsets, d_weights, bands, fixed_spin.has_value(),
+            filling == electronic::Smearing::methfessel_paxton,
+            fixed_spin.value_or(FixedSpinOccupations{}), device_spin_charge);
         ATV_CUDA_CHECK(cudaGetLastError());
         if (need_stress) {
             FrozenSpinDomainInput domain{
