@@ -35,6 +35,18 @@ for deck in regressions/pw/mp1-stress/*.in; do
 done
 ```
 
+The same command produced `qe_spectra.jsonl` with QE 7.6. It retains
+the hashes of the executable and XML alongside the original deck and
+potential hashes. In each XML k point, eigenvalues (Ha) and occupations
+are aligned by band, with all up bands before down bands for UKS.
+The restricted weights sum to two and UKS weights sum to one. Multiply
+each signed occupation by its weight once to recover the electron count
+(within 1e-7 electron). To check the filling independently of SCF, use
+`electronic::fill_occupations` with the recorded eigenvalues, XML weights,
+`fermi_energy_ha`, half the deck's Ry width, MP order one and degeneracy
+one. Compare individual occupations within 1e-10 absolute, including
+values below zero and above one.
+
 Each invocation runs `pw.x -in case.in` with the named potential in its
 own directory. Read `! total energy` (already includes the signed
 `smearing contrib. (-TS)`), the ordered total `force =` rows before the

@@ -79,6 +79,28 @@ def parse(text):
     return result
 
 
+def spectrum(structure, bands, spins):
+    """Read QE XML in k-major order, with contiguous spin blocks per point."""
+    fields = ('nbnd',) if spins == 1 else ('nbnd_up', 'nbnd_dw')
+    if spins not in (1, 2) or bands <= 0 or any(
+            int(structure.findtext(key, '0')) != bands for key in fields):
+        raise ValueError('Unexpected QE band layout')
+    states = []
+    for state in structure.findall('ks_energies'):
+        weight = float(state.find('k_point').get('weight'))
+        occupations = list(map(float, state.findtext('occupations', '').split()))
+        energies = list(map(float, state.findtext('eigenvalues', '').split()))
+        if (len(occupations) != spins * bands or len(energies) != len(occupations)
+                or weight <= 0 or not all(map(math.isfinite, [weight, *occupations, *energies]))):
+            raise ValueError('Incomplete QE spectrum')
+        states.append({'weight': weight, 'occupations': occupations, 'eigenvalues_ha': energies})
+    # QE folds restricted spin degeneracy into the XML k weights.
+    if (not states or len(states) != int(structure.findtext('nks', '0'))
+            or abs(math.fsum(s['weight'] for s in states) - 2 / spins) > 1e-10):
+        raise ValueError('Incomplete QE k mesh')
+    return states
+
+
 def capture_mp1(binary, deck, out, timeout):
     out.mkdir(parents=True)
     contents = deck.read_text()
@@ -102,7 +124,20 @@ def capture_mp1(binary, deck, out, timeout):
                        [data['energy_ry'], data['entropy_energy_ry'],
                         *(v for row in tensor + forces for v in row)])):
         raise ValueError(f'Incomplete QE 7.6 MP1 result: {deck}')
-    data.update(case=deck.stem, input_sha256=sha(deck), output_sha256=sha(log),
+    xml, = out.glob('scratch/*.save/data-file-schema.xml')
+    structure = ET.parse(xml).find('./output/band_structure')
+    bands = int(re.search(r'\bnbnd\s*=\s*(\d+)', contents)[1])
+    spins = int(re.search(r'\bnspin\s*=\s*(\d+)', contents)[1])
+    states = spectrum(structure, bands, spins)
+    mu = float(structure.findtext('fermi_energy', 'nan'))
+    electrons = float(structure.findtext('nelec', 'nan'))
+    count = math.fsum(s['weight'] * math.fsum(s['occupations']) for s in states)
+    if (not math.isfinite(mu) or not math.isfinite(electrons)
+            or abs(count - electrons) > 1e-7 or structure.find('two_fermi_energies') is not None):
+        raise ValueError(f'Invalid MP1 filling: {deck}')
+    data.update(states=states, spins=spins, bands_per_spin=bands, fermi_energy_ha=mu,
+                electrons=electrons, xml_sha256=sha(xml), binary_sha256=sha(binary),
+                case=deck.stem, input_sha256=sha(deck), output_sha256=sha(log),
                 potential_sha256=sha(potential))
     print(json.dumps(data, allow_nan=False, sort_keys=True))
 
@@ -136,16 +171,9 @@ def capture_deck(args, deck):
         raise ValueError(f'{deck}: incomplete QE 7.6 SCF')
     xml, = folder.glob('scratch/*.save/data-file-schema.xml')
     structure = ET.parse(xml).find('./output/band_structure')
-    populations = [0., 0.]
-    states = []
-    for state in structure.findall('ks_energies'):
-        weight = float(state.find('k_point').get('weight'))
-        occupations = list(map(float, state.findtext('occupations').split()))
-        if len(occupations) != 2 * bands or not weight > 0:
-            raise ValueError(f'{deck}: incomplete collinear spectrum')
-        for spin in range(2):
-            populations[spin] += weight * math.fsum(occupations[spin*bands:(spin+1)*bands])
-        states.append(dict(weight=weight, occupations=occupations))
+    states = spectrum(structure, bands, 2)
+    populations = [math.fsum(s['weight'] * math.fsum(s['occupations'][i:i + bands])
+                             for s in states) for i in (0, bands)]
     fixed = re.search(r'\btot_magnetization\s*=\s*([-+.\d]+)', text)
     explicit = "occupations='from_input'" in text
     if explicit:

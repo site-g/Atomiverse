@@ -1,6 +1,7 @@
 """Oracle-output parsing only; these synthetic numbers are not physics pins."""
 
 import importlib
+import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
 import pytest
@@ -67,3 +68,27 @@ def test_parse_rejects_duplicate_total_force_indices():
     with pytest.raises(ValueError, match="unordered"):
         capture.parse("Forces acting on atoms\natom 1 type 1 force = 1 2 3\n"
                       "atom 1 type 1 force = 4 5 6\nTotal force = 9\n")
+
+
+@pytest.mark.parametrize("spins", [1, 2])
+def test_spectrum_preserves_signed_qe_spin_blocks_and_weights(spins):
+    layout = "<nbnd>2</nbnd>" if spins == 1 else "<nbnd_up>2</nbnd_up><nbnd_dw>2</nbnd_dw>"
+    energies = [-0.1, 0.2, -0.3, 0.4][:2 * spins]
+    occupations = [1.02, -0.02, 0.99, 0.01][:2 * spins]
+    structure = ET.fromstring(f"""
+        <band_structure>{layout}<nks>1</nks>
+          <ks_energies>
+            <k_point weight="{2 / spins}">0 0 0</k_point>
+            <eigenvalues>{' '.join(map(str, energies))}</eigenvalues>
+            <occupations>{' '.join(map(str, occupations))}</occupations>
+          </ks_energies>
+        </band_structure>""")
+    assert capture.spectrum(structure, 2, spins) == [
+        {"weight": 2 / spins, "occupations": occupations, "eigenvalues_ha": energies}
+    ]
+    structure.find("ks_energies/k_point").set("weight", "0.5")
+    with pytest.raises(ValueError, match="mesh"):
+        capture.spectrum(structure, 2, spins)
+    structure.find("ks_energies/occupations").text = "1"
+    with pytest.raises(ValueError, match="spectrum"):
+        capture.spectrum(structure, 2, spins)
