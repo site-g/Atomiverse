@@ -161,10 +161,11 @@ limitation alongside the iteration counts and keep the speed verdict open.
 
 ## Wilson CUDA negative control
 
-For `fix-cuda-mutation-build`, run the [build and GPU commands](cuda-mutation.md)
-from this verification checkout with the
-[helper](../cuda_mutation.py).
-Set `CHECKOUT` separately to the clean internal-coordinates checkout.
+The [original build and GPU commands](cuda-mutation.md) document
+`fix-cuda-mutation-build`. For current builds follow the
+[landed Wilson replay](#internal-coordinate-minimization). The
+[helper](../cuda_mutation.py) build command selects a scratch directory
+named `cuda`, which the current builder rejects.
 The helper enables MD for `MrecRecorder`. The FIRE launch flags disable MD
 and would break the test link. Use the CUDA stub only for listing on testbox.
 
@@ -211,18 +212,23 @@ respectively. The C++ Cartesian identifier is `BasisSet::Def2TZVPPDCartesian`.
 
 ## Internal-coordinate minimization
 
-Resolve product paths in the clean product checkout. Read the separate
-`cpu` and `cuda` fields of
-[optimization.internal-coordinates](../../../../benchmarks/roadmap.toml#L794-L802).
-For the landed row use `git show ac651d473:benchmarks/roadmap.toml`.
-The public C++ path uses `Minimize::set_optimizer_ref` with
-`InternalCoordinates` on one rank with a fixed cell.
+In the product checkout see “Internal / redundant internals” in
+[Optimization](../../../../docs/roadmap/optimization.md) and
+`optimization.internal-coordinates` in the [benchmark catalog](../../../../benchmarks/roadmap.toml).
+Use `Minimize::set_optimizer_ref` with `InternalCoordinates` on one rank
+with a fixed cell.
 
-Under the evidence root above, open
-`internal-coordinates/final/confirm-ac651d473.jsonl`. The `cpu` command
-covers the CPU suite and nine OpenMM minimizations. For RTX 5090 use
-`gpu-resume` for the three precision suites and FP64 replay, and the
-`verified` record for the six [Wilson controls](cuda-mutation.md).
+Open `.tack-autodev-evidence/atomiverse-finish/speed-internal-coordinates/final/confirm-02a63d3f6.jsonl`
+beside the verification worktree. At landed revision `02a63d3f6`, CPU
+passed the nine OpenMM cases (`verifycpu`, `cpu`). CUDA passed the three
+precision suites and FP64 replay (`gpu`, `evaluate`, `minimize`, `host`).
+For negative controls follow `vnc` on a scratch archive of the tested HEAD.
+Reuse `cuda_mutation.py` for the six Wilson mutations, then restore the
+source files before the separate retry mutation. For both builds use
+`nc-double` and scope `GIT_DIR=$(git rev-parse --absolute-git-dir)` and
+`GIT_WORK_TREE=$PWD` from the clean product checkout to the packaging
+command so it can resolve the affected tests. Check `fail` and `failgate`
+for the intended assertion failures.
 
 Use the [case instructions](../../../../regressions/minimizer/internal-coordinates/REFERENCE.md)
 for pin regeneration, input order and component tolerances. The FIRE
@@ -230,12 +236,13 @@ launch hook omits these clients. In the product checkout, link the case's
 `cpu.cpp` as `verify_internal` and `cuda.cu` as `verify_cuda` against
 `atomiverse` in their respective FP64 builds. The archived commands reference disposable
 project include hooks. Enable MD for
-the CUDA unit test link. Run `ctest --test-dir "$gpu" -j 1 -R 'Wilson|InternalCoordinates\.' --no-tests=error`
-in each unpacked precision build.
+the CUDA unit test link. Enable `ATV_BUILD_BENCHMARKS` for `atv_perf`.
+For each unpacked precision build set `gpu` to its directory and `tar` to
+its archive. Run `ctest --test-dir "$gpu" -j 1 -R "$(cat "$tar.tests")" --no-tests=error`.
 
 Feed the nine initial records on stdin to each minimization. Use both
 geometries per case for CUDA evaluation. Keep stderr for stop reasons and
-metrics. Set `ATV_LOG_LEVEL=off` only for the replay commands. Parse stdout
+metrics. Leave logging enabled. Parse stdout
 by the stage names below so a timestamp cannot be read as a number.
 
 | Command | Input rows | Expected stages per row |
@@ -249,6 +256,30 @@ Require successful exits and complete records. Compare energies, forces
 including anchor reactions, and all six virial components to the pins.
 Compare device and host criteria at the first stop and resolve position
 differences modulo the 20 Å cell.
+
+## Periodic KRHF Fermi filling
+
+See “k-point periodic RHF” in [Hartree–Fock](../../../../docs/roadmap/hartree-fock.md).
+The broader `hf.periodic.krhf` entry in the [benchmark catalog](../../../../benchmarks/roadmap.toml)
+tracks separate coverage. For landed revision `eb5c927d8` open
+`.tack-autodev-evidence/atomiverse-finish/krhf-fermi/final/confirm.jsonl`
+beside this worktree. CPU (`rCPU`) and FP64 CUDA (`rgpu`) passed both
+Frame overloads on 15 H₂ cases and displaced H₄. See `rdouble`, `rmixed`
+and `rsingle` for CUDA unit builds.
+
+Regenerate the PySCF 2.15.1 pins using the [periodic HF instructions](../../../../regressions/scf/periodic-hf/REFERENCE.md)
+and compare all 16 records (`rpin`, `analysis`). The [client](../../../../regressions/scf/periodic-hf/krhf-fermi.cpp)
+embeds the expected values. Link it against `atomiverse` as `check_krhf`
+with `-DATV_BUILD_HF=ON`. In the CUDA build set the source language to
+CUDA and use `-DCMAKE_CUDA_ARCHITECTURES=80`. Compiling the .cpp as C++
+silently omits the device checks guarded by `__CUDACC__`. Run
+`"$build/check_krhf"` without arguments in each FP64 build and check its exit
+status. The `rnc` control substitutes internal energy for free energy and
+must fail the positive-width A check.
+
+Pass `sigma_ha` last to standalone `KRHF`. Zero selects integer filling.
+Positive widths require the default stages and criterion. Nested CUDA
+accepts only integer filling.
 
 ## Plane-wave stress with an initially empty minority
 
