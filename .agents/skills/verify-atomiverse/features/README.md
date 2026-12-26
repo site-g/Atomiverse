@@ -189,3 +189,38 @@ Require successful exits and complete records. Compare energies, forces
 including anchor reactions, and all six virial components to the pins.
 Compare device and host criteria at the first stop and resolve position
 differences modulo the 20 Å cell.
+
+## Plane-wave stress with an initially empty minority
+
+For `pw-analytic-stress-cpu-empty-spin`, read the [DFT roadmap](../../../../docs/roadmap/dft.md)
+at integration merge `6d8d97c01`. The broader checklist remains open.
+The [periodic PW benchmark](../../../../benchmarks/roadmap.toml) entry
+`dft.pw.periodic` covers different decks.
+
+| Backend | Scope and evidence |
+| --- | --- |
+| CPU | Verified analytic LSDA stress at Γ and 2×2×2 for fixed, Fermi–Dirac, Gaussian and MP1 filling. Nine archived and nine regenerated QE 7.6 comparisons passed at `d8369ee99`. |
+| CUDA | Analytic empty-seed stress remains open. CUDA MP stress uses numerical strain. This CPU replay provides no device evidence. |
+
+Use the product checkout at the merged revision for
+`regressions/pw/empty-spin/REFERENCE.md`. On testbox build `atv_tests empty_probe`
+with PW enabled and CUDA off. Filter units with `PwFinalState|PwStress`.
+The minimizer targets above omit this client. Link `probe.cpp` as C++20
+against `atomiverse`. It calls `ATV::cpu::pw::PW::stress` and `forces`
+on separate inputs and checks the analytic final state.
+
+Follow the case's `decks.py --stable`, QE capture and `check.py` instructions
+with one OpenMP and BLAS thread. Use separate output directories for
+archived and fresh pins. Keep the explicit crystal Γ point for fixed H₂.
+An empty seed can produce signed MP1 tails. Check negative minority
+populations for MP1, positive for Fermi–Dirac and exact zeros for fixed
+and Gaussian, alongside both strain steps. The .04 Ry MP1 mesh is excluded.
+
+For the negative control, disable empty-seed MP1 in `qualifies_mp_tensor`.
+Keep the object containing `main` from `probe.cpp` when relinking with the
+mutated stress object before the static library. Require the .025 Ry Γ
+MP1 check to exit 1 with `no analytic final state`. A link failure proves nothing.
+
+Under `.tack-autodev-evidence/atomiverse-finish/pw-analytic-stress-cpu-empty-spin/`
+beside the verification worktree, see `final/confirm.jsonl` for the merged
+head and `verify-fe244da82.jsonl` for the earlier independent replay.
