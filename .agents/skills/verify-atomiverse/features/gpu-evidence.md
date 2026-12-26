@@ -98,9 +98,11 @@ Supply `--window START_NS END_NS` from the recorded timing range for
 utilization. Never infer wall time from the first and last kernel.
 
 CPU and CUDA producer failures invalidate parity. Profile and export failures
-invalidate profiling even if a readable SQLite trace remains. A malformed or
-truncated export leaves complete parity records and readable trace statistics available
-for diagnosis. A failure in one pair leaves the other pair’s result available.
+invalidate profiling even if a readable SQLite trace remains. If the export
+contains a duplicate JSON field, the report includes the
+record number and decoding error alongside any profiler failure. Complete
+parity records and readable trace statistics remain available even when
+the export is malformed or truncated.
 All four producers must succeed for a zero exit. For a deliberate mismatch verify the
 specific failed observable and successful profile. Missing, malformed,
 truncated or duplicate records and producer failures invalidate the run.

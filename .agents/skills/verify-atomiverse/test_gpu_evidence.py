@@ -166,17 +166,26 @@ def test_truncated_export_keeps_parity_and_trace_diagnostics(bundle, capsys, cut
 
 
 @pytest.mark.parametrize("status", [0, 1])
-def test_malformed_export_keeps_parity_and_profile_diagnostics(bundle, capsys, status):
+@pytest.mark.parametrize(
+    ("row", "error"),
+    [
+        ('{"role":"export"}', "incomplete export record"),
+        ('{"role":"export","status":0,"status":1}', "duplicate JSON field"),
+    ],
+)
+def test_malformed_export_keeps_parity_and_profile_diagnostics(
+    bundle, capsys, status, row, error
+):
     for role in evidence.PARITY_ROLES:
         record(bundle, role, '{"energy":1}')
     record(bundle, "profile", "", status=status)
     with (bundle / "raw.jsonl").open("a") as raw:
-        print('{"role":"export"}', file=raw)
+        print(row, file=raw)
     report = assess(bundle, capsys, 1)
     assert report["parity"]["pass"]
     profile = report["profile"]
     assert not profile["pass"]
-    assert "incomplete export record" in profile["error"]
+    assert error in profile["error"]
     if status:
         assert "profile producer exit 1: diagnostic" in profile["error"]
     assert profile["top"] and profile["device_busy"] == 115 / 545
