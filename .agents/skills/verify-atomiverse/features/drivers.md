@@ -43,8 +43,11 @@ REPLAY
 
 For fresh GPU runs use the [submission and cleanup procedure](../SKILL.md#fresh-fp64-comparison)
 with the feature's own recipe below. Use a new job directory, commit and
-source checksums. Keep the original evidence intact. Preserve raw stdout
-and extract lines starting with `{` for the SLLOD and FixAddForce checkers.
+source checksums. Keep the original evidence intact. Follow the [capture procedure](../SKILL.md#drive)
+for new producers. For mixed logs use [archive replay](../SKILL.md#mixed-stdout-replay)
+only after defining the driver-specific identities and fields from the pins
+and producer. Neither driver uses the radial or torsion manifest. Pass the
+validated arrays to the same SLLOD and FixAddForce checkers above.
 
 ## SLLOD xy shear
 

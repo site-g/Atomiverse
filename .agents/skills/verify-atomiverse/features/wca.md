@@ -10,7 +10,7 @@ For CUDA use the `wca` record in the [radial matrix](../SKILL.md#radial-matrix).
 
 ```bash
 style=wca
-"${py[@]}" "$S/dimer.py" cpu "$style" | grep -E '^\[[-0-9]+[.,]' > "$E/$style.json"
+python3 -B "$S/records.py" dimer "$E/$style.json" --run "${py[@]}" "$S/dimer.py" cpu "$style"
 "$S/check.py" "$style" "$E/lammps.jsonl" "$E/$style.json" | tee "$E/$style-errors.json"
 ```
 

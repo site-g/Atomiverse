@@ -27,8 +27,8 @@ python3 -B "$D/report.py" | cmp - "$D/maxima"
 - Single-GPU CUDA on RTX 5090 passed the same comparisons in `fp64/gpu.jsonl`
   and matched CPU including all six virial components.
 - Both devices passed Python Evaluate and zero-step MD in `public.jsonl`.
-  Keep raw stdout. MD timing text can follow a JSON object on the same line,
-  so filtering on a leading brace alone can leave invalid JSON.
+  [Replay mixed stdout](../SKILL.md#mixed-stdout-replay) from the original
+  `fp64/results.json` and compare against this separated file.
 
 ## Public entry points
 

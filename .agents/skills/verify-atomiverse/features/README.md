@@ -227,8 +227,8 @@ The [replay directory](../SKILL.md#radial-matrix) records product revision
   and `gpu/parity.jsonl`. The altered WCA shift failed in `gpu/control.log`.
 - Python `Evaluate.run(frame)` and `MD.run(frame, 0)` passed for all seven
   rows on each device. See `python_accuracy.py` and `gpu/results.json`.
-  MD timing tables share this file. Parse lines starting with `{` and keep
-  objects with a `driver` field.
+  Use the [mixed stdout replay](../SKILL.md#mixed-stdout-replay) for the
+  accuracy segment before the 28 separate performance reports.
 
 Compare energy, tag-ordered xyz forces, six extensive virials and applicable
 soft derivatives. Use 1e-8 relative against LAMMPS and 1e-9 for FP64 CUDA

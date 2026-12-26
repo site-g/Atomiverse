@@ -15,6 +15,7 @@ from atomiverse.potentials.pair import WCA, Morse, Yukawa
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("device", choices=("cpu", "cuda"))
 parser.add_argument("style", choices=("wca", "morse", "yukawa"))
+parser.add_argument("--record-fd", type=int, required=True)
 args = parser.parse_args()
 
 frame = molpy.Frame()
@@ -44,4 +45,5 @@ rows = np.argsort(atoms["tag"])
 np.testing.assert_array_equal(atoms["tag"][rows], [0, 1])
 forces = np.column_stack([atoms["f" + axis] for axis in "xyz"])
 values = [frame.meta["energy"], *forces[rows].ravel(), *frame.meta["stress"]]
-print(json.dumps(values, allow_nan=False))
+with os.fdopen(args.record_fd, "w", encoding="utf-8") as records:
+    print(json.dumps(values, allow_nan=False), file=records)

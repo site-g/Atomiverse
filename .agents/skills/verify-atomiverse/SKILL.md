@@ -89,13 +89,18 @@ if grep -q 'not found' "$E/doctor.log"; then exit 1; fi
 Use the single-rank LAMMPS 20250722 records in
 [the radial archive](../../../regressions/forcefield/radial/REFERENCE.md).
 Zero steps evaluate the initial forces without advancing positions. Keep
-logging enabled and select the JSON array by its numeric first element.
+logging enabled. Use a fresh evidence directory for each replay. The capture
+command opens separate `.stdout`, `.stderr` and `.raw` files before the producer
+imports native modules. It passes the producer an inherited `--record-fd`.
+Write one complete JSON value per line there with `allow_nan=False`. Only
+a successful exit and a complete, valid manifest publish the requested file.
+On failure inspect the three sidecars and retry with a new prefix.
 
 ```bash
 pins=regressions/forcefield/radial/REFERENCE.md
 grep -E '^\{"(wca|morse|yukawa)":' "$pins" > "$E/lammps.jsonl"
 style=wca
-"${py[@]}" "$S/dimer.py" cpu "$style" | grep -E '^\[[-0-9]+[.,]' > "$E/$style.json"
+python3 -B "$S/records.py" dimer "$E/$style.json" --run "${py[@]}" "$S/dimer.py" cpu "$style"
 "$S/check.py" "$style" "$E/lammps.jsonl" "$E/$style.json" | tee "$E/$style-errors.json"
 ```
 
@@ -107,8 +112,8 @@ fails specifically at the WCA tolerance.
 
 ```bash
 git rev-parse HEAD > "$E/verifier-commit"
-printf '%s\n' 'dimer.py cpu wca' 'check.py wca lammps.jsonl wca.json' > "$E/commands"
-"${py[@]}" "$S/dimer.py" cpu morse | grep -E '^\[[-0-9]+[.,]' > "$E/control.json"
+printf '%s\n' 'records.py dimer wca.json --run python3 -B dimer.py cpu wca' 'check.py wca lammps.jsonl wca.json' > "$E/commands"
+python3 -B "$S/records.py" dimer "$E/control.json" --run "${py[@]}" "$S/dimer.py" cpu morse
 if "$S/check.py" wca "$E/lammps.jsonl" "$E/control.json" > "$E/control.log" 2>&1; then
   exit 1
 fi
@@ -131,7 +136,7 @@ test -s "$E/wca-errors.json"
 
 ## Helpers
 
-- [dimer.py](dimer.py) runs as `"${py[@]}" "$S/dimer.py" cpu wca`.
+- [dimer.py](dimer.py) runs under [records.py](records.py) as shown in Drive.
   It sorts forces by tag and emits energy, six forces and six virials.
 - [check.py](check.py) runs as `"$S/check.py" wca "$E/lammps.jsonl" "$E/wca.json"`.
   It requires one matching pin and 13 finite values with nonzero references.
@@ -156,5 +161,45 @@ the same LAMMPS pin and independently against CPU at 1e-9 relative per component
 (check.py applies only the 1e-8 LAMMPS gate).
 
 ```bash
-OMP_NUM_THREADS=1 /opt/atv-venv/bin/python -B "$S/dimer.py" cuda wca
+OMP_NUM_THREADS=1 python3 -B "$S/records.py" dimer "$E/cuda.json" --run /opt/atv-venv/bin/python -B "$S/dimer.py" cuda wca
 ```
+
+## Mixed stdout replay
+
+Keep the originals. These segment boundaries apply only to the named runs.
+The radial job appended 28 benchmark reports after Python accuracy (two
+precisions × seven styles × two devices in `run.sh`). The torsion job wrote
+63 native comparisons first (three comparisons × 21 decks in `report.py`).
+Save those separate sections as well. Run after Launch with a new prefix.
+
+```bash
+A=$(dirname "$D")
+M=$A/cuda-radial-tile/merge2-0cb095462
+F=$A/cuda-improper-harmonic/merge-5b5ec8cd7
+sha256sum "$M/gpu/results.json" "$F/fp64/results.json" > "$E/archive.sha256"
+tail -n 28 "$M/gpu/results.json" > "$E/performance.jsonl"
+head -n -28 "$M/gpu/results.json" > "$E/radial.raw"
+head -n 63 "$F/fp64/results.json" > "$E/comparisons.jsonl"
+tail -n +64 "$F/fp64/results.json" > "$E/torsions.raw"
+python3 -B "$S/records.py" radial "$E/radial.jsonl" --archive "$E/radial.raw"
+python3 -B "$S/records.py" torsions "$E/public.jsonl" --archive "$E/torsions.raw"
+cmp "$E/public.jsonl" "$F/public.jsonl"
+python3 -B "$F/report.py" | cmp - "$F/maxima"
+python3 -B -m unittest discover -s "$S" -p test_records.py
+```
+
+The radial manifest uses the seven styles in `python_accuracy.py`, each
+with Evaluate and MD on cpu and cuda. Each of the 28 vectors contains energy
+and six force components (nine for FENE-WCA). The torsion manifest uses the
+seven styles in `auditb0cdf/fp64/replay.py` at both signs of z, on the same
+four routes. Each of the 56 vectors has three energies and twelve force
+components. Keep the producer's external error and CUDA parity error.
+A dimer has exactly one array of 13 components. Keep the original scientific
+checks for every replay. Transport validation alone cannot verify accuracy.
+
+The decoder preserves emission order and JSON spelling. The `.native` sidecar
+keeps every byte outside each JSON value, including line separators. Records
+must fit on a single logical line. Unknown brackets, malformed records and
+missing or repeated identities stop replay. Never guess how to join a token
+interrupted by logging. If inserted bytes still form a valid value, syntax
+cannot reveal the change. Require independent evidence or capture again.
