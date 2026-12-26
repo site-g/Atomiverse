@@ -312,7 +312,7 @@ has a separate row. See [benchmark coverage](../../../../benchmarks/roadmap.toml
 for `cell-iso`, `cell-aniso` and `cell-joint`.
 
 The [public replay](../../../../regressions/minimizer/cell-relax/REFERENCE.md#public-fp64-replay)
-uses C++ `Minimize::set_optimizer` and `Minimize::run(frame, budget)` with
+uses C++ `Minimize::set_optimizer_ref` and `Minimize::run(frame, budget)` with
 `IsotropicCellRelax`, `AnisotropicCellRelax` and `JointIsotropicRelax`.
 Use C++ for CUDA. Python exposes the cell optimizers on CPU.
 For head `c56dfecd8`, see `.tack-autodev-evidence/atomiverse-finish/cuda-cell/final/confirm.jsonl`
