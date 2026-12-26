@@ -65,6 +65,14 @@ def measurements(case, stdout):
     values = json.loads(stdout, object_pairs_hook=unique_fields)
     if not isinstance(values, dict) or not values or "" in values:
         raise ValueError("expected nonempty observable object")
+    # NumPy promotes booleans to numbers in mixed arrays.
+    pending = list(values.values())
+    while pending:
+        value = pending.pop()
+        if isinstance(value, bool):
+            raise TypeError("boolean observable component")
+        if isinstance(value, list):
+            pending.extend(value)
     return values
 
 

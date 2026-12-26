@@ -107,13 +107,24 @@ def test_capture_then_repeat_failed_parity_with_valid_export(
 
 
 @pytest.mark.parametrize(
-    "gpu", ["[0,2.000000001]", "[1e-20,2]", "[0]", "[]", "[0,NaN]", '"bad"']
+    "gpu",
+    ["[0,2.000000001]", "[1e-20,2]", "[false,2]", "[0]", "[]", "[0,NaN]", '"bad"'],
 )
 def test_componentwise_parity(bundle, capsys, gpu):
     for role in evidence.ROLES:
         record(bundle, role, '{"force":' + (gpu if role == "cuda" else "[0,2]") + "}")
     success = gpu == "[0,2.000000001]"
     assert assess(bundle, capsys, int(not success))["parity"]["pass"] is success
+
+
+@pytest.mark.parametrize("role", ["cpu", "cuda"])
+def test_nested_boolean_is_not_a_force_component(bundle, capsys, role):
+    for producer in evidence.ROLES:
+        component = True if producer == role else 1
+        record(bundle, producer, json.dumps({"force": [[0, 2.5], [component, 3]]}))
+    report = assess(bundle, capsys, 1)
+    assert "boolean" in report["parity"]["error"]
+    assert report["profile"]["pass"]
 
 
 def test_fire_requires_both_stops(bundle, capsys):
