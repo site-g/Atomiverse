@@ -22,3 +22,23 @@ TEST(UKS, DeltaScfRejectsInvalidPromotionAndRestoresStateOnGroundError) {
     EXPECT_FALSE(method.has_result());
     EXPECT_DOUBLE_EQ(frame.meta.get(ATV::kEnergy), 42);
 }
+
+TEST(UKS, GridElectronsRequiresResult) {
+    const UKS method{BasisSet::STO3G, 1, 0};
+    EXPECT_THROW(method.grid_electrons(), std::logic_error);
+}
+
+TEST(UKS, GridElectronsAlphaRequiresResult) {
+    const UKS method{BasisSet::STO3G, 1, 0};
+    EXPECT_THROW(method.grid_electrons_alpha(), std::logic_error);
+}
+
+TEST(UKS, GridElectronsBetaRequiresResult) {
+    const UKS method{BasisSet::STO3G, 1, 0};
+    EXPECT_THROW(method.grid_electrons_beta(), std::logic_error);
+}
+
+TEST(UKS, GridXcEnergyRequiresResult) {
+    const UKS method{BasisSet::STO3G, 1, 0};
+    EXPECT_THROW(method.grid_xc_energy(), std::logic_error);
+}

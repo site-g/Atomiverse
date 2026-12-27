@@ -2012,6 +2012,34 @@ void bind_scf(nb::module_& m) {
         "WB97M excludes VV10 and dispersion corrections.");
     bind_open_shell_ks<XCScope::CpuMolecular>(uks);
     uks.def(
+        "grid_electrons",
+        [](const MethodHandle<UKS>& self) {
+            return self.method.grid_electrons();
+        },
+        "Total electron count [electrons] on the last physical XC grid after "
+        "convergence.");
+    uks.def(
+        "grid_electrons_alpha",
+        [](const MethodHandle<UKS>& self) {
+            return self.method.grid_electrons_alpha();
+        },
+        "Alpha electron count [electrons] on the last physical XC grid after "
+        "convergence.");
+    uks.def(
+        "grid_electrons_beta",
+        [](const MethodHandle<UKS>& self) {
+            return self.method.grid_electrons_beta();
+        },
+        "Beta electron count [electrons] on the last physical XC grid after "
+        "convergence.");
+    uks.def(
+        "grid_xc_energy",
+        [](const MethodHandle<UKS>& self) {
+            return self.method.grid_xc_energy();
+        },
+        "Semilocal XC energy [Hartree] on the last physical XC grid after "
+        "convergence.");
+    uks.def(
         "delta_scf",
         [](MethodHandle<UKS>& self, nb::object frame, int from, int to) {
             self.completed = false;

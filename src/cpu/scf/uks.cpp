@@ -43,6 +43,28 @@ UKS::UKS(BasisSet basis_in, int na, int nb,
     diis_start_iter = 1;
     tol = 1e-8;
 }
+double UKS::grid_electrons() const {
+    return grid_electrons_alpha() + grid_electrons_beta();
+}
+
+double UKS::grid_electrons_alpha() const {
+    if (!has_result())
+        throw std::logic_error("UKS grid requires a converged result");
+    return int_n_alpha_;
+}
+
+double UKS::grid_electrons_beta() const {
+    if (!has_result())
+        throw std::logic_error("UKS grid requires a converged result");
+    return int_n_beta_;
+}
+
+double UKS::grid_xc_energy() const {
+    if (!has_result())
+        throw std::logic_error("UKS grid requires a converged result");
+    return e_xc_grid_;
+}
+
 void UKS::resolve_occupation(int) {
     xc_type_ = xc;
     n_alpha_ = n_alpha;

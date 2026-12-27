@@ -134,18 +134,29 @@ def row(
             )
         )
     cuda_lsda = (method, xc, basis, task) == ("RKS", "LSDA", "STO-3G", "energy")
-    if cuda_lsda:
+    uks_grid = (method, xc, basis, task) == ("UKS", "LSDA", "STO-3G", "energy")
+    if cuda_lsda or uks_grid:
         checks.extend(
             Check(
                 observable=name,
                 unit=unit,
                 atol=1e-8,
-                justification="PySCF nr_rks on the converged density without grid removal.",
+                justification="PySCF numerical integration on the converged density without grid removal.",
             )
             for name, unit in (
                 ("grid_electrons", "electrons"),
                 ("grid_xc_hartree", "Ha"),
             )
+        )
+    if uks_grid:
+        checks.extend(
+            Check(
+                observable=f"grid_electrons_{spin}",
+                unit="electrons",
+                atol=1e-8,
+                justification="PySCF nr_uks on the converged spin densities.",
+            )
+            for spin in ("alpha", "beta")
         )
     selected = systems(*names)
     if basis != "STO-3G":
@@ -324,7 +335,12 @@ def atv_adapter(row: Row, system: System, participant: Participant, threads: int
                 if result.tda or result.energy_ev.shape != (roots,):
                     raise ScientificFailure("Incomplete UKS full-response spectrum")
                 observables["excitation_ev"] = result.energy_ev.tolist()
-            if row.id == "rks.lsda.sto3g.energy":
+            if row.id == "uks.lsda.sto3g.energy":
+                observables.update(
+                    grid_electrons_alpha=float(solver.grid_electrons_alpha()),
+                    grid_electrons_beta=float(solver.grid_electrons_beta()),
+                )
+            if row.id in {"rks.lsda.sto3g.energy", "uks.lsda.sto3g.energy"}:
                 observables.update(
                     grid_electrons=float(solver.grid_electrons()),
                     grid_xc_hartree=float(solver.grid_xc_energy()),
@@ -551,6 +567,16 @@ def pyscf_adapter(row: Row, system: System, participant: Participant, threads: i
                 )
                 observables.update(
                     grid_electrons=float(count), grid_xc_hartree=float(exc)
+                )
+            elif row.id == "uks.lsda.sto3g.energy":
+                (alpha, beta), exc, _ = solver._numint.nr_uks(
+                    mol, solver.grids, solver.xc, solver.make_rdm1()
+                )
+                observables.update(
+                    grid_electrons_alpha=float(alpha),
+                    grid_electrons_beta=float(beta),
+                    grid_electrons=float(alpha + beta),
+                    grid_xc_hartree=float(exc),
                 )
             if tdscf is not None:
                 count = row.model["n_states"]

@@ -38,6 +38,22 @@ class UKS : public MeanFieldMethod<UKS> {
         int charge = 0);
     std::string name() const { return "uks"; }
 
+    /// @brief Read the last physical XC grid after convergence.
+    /// @return Total electron count [electrons].
+    double grid_electrons() const;
+
+    /// @brief Read the last physical XC grid after convergence.
+    /// @return Alpha electron count [electrons].
+    double grid_electrons_alpha() const;
+
+    /// @brief Read the last physical XC grid after convergence.
+    /// @return Beta electron count [electrons].
+    double grid_electrons_beta() const;
+
+    /// @brief Read the last physical XC grid after convergence.
+    /// @return Semilocal XC energy [Hartree].
+    double grid_xc_energy() const;
+
     /// @brief Solve a vertical alpha excitation with a frozen IMOM reference.
     /// @param frame Molecular geometry, receives accepted excited energy.
     /// @param from Zero-based occupied alpha MO index.

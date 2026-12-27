@@ -1439,7 +1439,7 @@ void MeanFieldMethod<D>::drive_scf_core_(Frame& frame,
     // DensityStage advances P after the last physical build. Reuse the
     // prepared grid and J engine so the standalone LSDA total, moments and
     // semicanonical orbitals all refer to that accepted density.
-    if constexpr (std::is_same_v<D, RKS>) {
+    if constexpr (std::is_same_v<D, RKS> || std::is_same_v<D, UKS>) {
         if (did_converge && !opts.nested && !opts.forces && !pcm_
             && xc_type_ == xc::XCType::LSDA) {
             fock_stage_->build_physical_fock_();
