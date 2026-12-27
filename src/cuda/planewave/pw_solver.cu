@@ -1,4 +1,5 @@
 #include "atomiverse/cpu/units/frame.h"
+#include "atomiverse/cuda/planewave/internal/ts_dispersion.cuh"
 /// @file cuda/planewave/pw_solver.cu
 /// @brief cuda::pw::PW — GPU plane-wave SCF method object.
 ///
@@ -78,7 +79,7 @@ bool frozen_functional_admitted(bool spin, electronic::Smearing filling,
         && cpu::pw::internal::qualifies_mp_tensor(type, mp_order, empty_seed);
     return ((!spin && filling == electronic::Smearing::none) || monotone
             || valid_fixed_spin || mp1)
-           && (type == cpu::xc::XCType::LSDA
+           && (cpu::xc::internal::is_slater_lsda(type)
                || cpu::xc::has_pbe_correlation(type))
            && p.mesh.kg.kpoints.size() == p.mesh.gv_k.size()
            && ((p.mesh.gv_k.size() == 1
@@ -223,16 +224,10 @@ PW::PW(std::vector<
     : potentials(std::move(pp)), ecut_ry(cutoff), k_mesh(mesh), xc(functional),
       dispersion(dispersion_in), loop_(std::make_unique<PwLoopState>()) {
     cpu::pw::internal::validate_dispersion(dispersion, xc);
-    if (!std::holds_alternative<std::monostate>(dispersion))
+    if (!std::holds_alternative<std::monostate>(dispersion)
+        && !std::holds_alternative<ATV::pw::TS>(dispersion))
         dispersion_device_ = std::make_unique<internal::PeriodicDispersion>();
-    if (potentials.empty()
-        || std::any_of(potentials.begin(), potentials.end(), [](const auto& p) {
-               return !dynamic_cast<const cpu::pw::GthPseudopotential*>(p.get())
-                      && !dynamic_cast<const cpu::pw::UpfPseudopotential*>(
-                          p.get());
-           }))
-        throw std::invalid_argument(
-            "cuda::pw::PW: builtin GTH/UPF NC providers are required");
+    cpu::pw::internal::validate_nc_providers(potentials, "cuda::pw::PW");
     this->on(ATV::pw::Phase::veff).add_ref(loop_->veff_stage);
     this->on(ATV::pw::Phase::diagonalize).add_ref(loop_->diag_stage);
     this->on(ATV::pw::Phase::density).add_ref(loop_->density_stage);
@@ -269,9 +264,10 @@ void PW::validate_members() const {
         throw std::logic_error("cuda::pw::PW: moved-from method has no loop");
     // One admission rule for restricted and collinear paths; each PBE-family
     // functional selects the shared physical parameters used by its kernel.
-    if (xc != cpu::xc::XCType::LSDA && !cpu::xc::has_pbe_correlation(xc))
+    if (!cpu::xc::internal::is_slater_lsda(xc)
+        && !cpu::xc::has_pbe_correlation(xc))
         throw std::invalid_argument(
-            "cuda::pw::PW::run: device XC supports LSDA, PBE, PBEsol, "
+            "cuda::pw::PW::run: device XC supports LSDA, PZ81, PBE, PBEsol, "
             "revPBE, RPBE and PW86PBE");
     if (spin_polarized && multiplicity < 1)
         throw std::invalid_argument(
@@ -461,9 +457,51 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         PwLoopState& loop;
         ~ClearCallbacks() { loop.clear(); }
     } clear_callbacks{*loop_};
+    const bool frozen_slice = frozen_functional_admitted(
+        spin_polarized, smearing, xc, prob, multiplicity, mp_order);
+    // The legacy device force path has no core-charge term; NLCC forces come
+    // only from the closed-form slice. Strain-FD stress is energy based and
+    // carries the core through every strained setup.
+    if (!prob.ions.core.empty() && !frozen_slice
+        && (forces_out || force_target))
+        throw std::invalid_argument(
+            "cuda::pw::PW: NLCC forces need Gamma RKS fixed/FD, collinear "
+            "Gamma fixed or FD, or restricted FD on a "
+            "k mesh");
+
+    const bool use_smear = smearing != ATV::electronic::Smearing::none;
+    const int n_kpts = static_cast<int>(prob.mesh.kg.kpoints.size());
+    // Qualified filling on the plain PW plan runs as one resident device
+    // graph: Davidson, filling, density, mixing and the convergence test all
+    // stay on the stream; the host reads one FermiState at the end.
+    const int limit = budget < 0 ? max_iter : budget;
+#if defined(ATV_GPU_HIP) || CUDART_VERSION < 12040
+    constexpr bool resident = false;
+#else
+    const auto components = this->plan_.components();
+    const bool plain =
+        std::all_of(components.begin(), components.end(), [&](auto* component) {
+            return component == &loop_->veff_stage
+                   || component == &loop_->diag_stage
+                   || component == &loop_->density_stage
+                   || component == &loop_->mix_stage
+                   || component == &loop_->criterion;
+        });
+    const bool resident =
+        (frozen_slice
+         || (smearing == electronic::Smearing::fermi_dirac && n_kpts == 1
+             && prob.mesh.gv_k[0].kvec.norm_squared() == 0))
+        && limit > 0 && this->criteria_.size() == 1
+        && this->criteria_[0] == &loop_->criterion && plain;
+#endif
+    if (xc == cpu::xc::XCType::PZ81 && !resident)
+        throw std::invalid_argument("cuda::pw::PW: PZ81 requires the resident "
+                                    "Gamma FD or fixed spin SCF plan");
+
+    // Keep the accepted result and its stress through input validation.
+    cached_stress_.reset();
     result_ = PWResult{};
     const int n_elec = prob.ions.n_elec;
-    const bool use_smear = smearing != ATV::electronic::Smearing::none;
     const int n_alpha = spin_occupations[0], n_beta = spin_occupations[1];
     result_.magnetization = spin_polarized ? multiplicity - 1 : 0;
 
@@ -473,7 +511,6 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     ws.mix_beta = AccReal(mix_beta);
     ws.pulay_depth = pulay_depth;
 
-    const int n_kpts = static_cast<int>(prob.mesh.kg.kpoints.size());
     // Band count: fixed occ uses n_elec/2 (or max spin channel); smear uses
     // ceil(n_e/2) + extra_bands so empty states sit near E_F for the μ search.
     int n_bands =
@@ -520,17 +557,6 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     // Davidson subspace) is geometry — built and uploaded once, here.
     solver.build_kpoints(prob.mesh, prob.ions.positions, prob.ions.vol_bohr,
                          ws.wfc);
-    const bool frozen_slice = frozen_functional_admitted(
-        spin_polarized, smearing, xc, prob, multiplicity, mp_order);
-    // The legacy device force path has no core-charge term; NLCC forces come
-    // only from the closed-form slice. Strain-FD stress is energy based and
-    // carries the core through every strained setup.
-    if (!prob.ions.core.empty() && !frozen_slice
-        && (forces_out || force_target))
-        throw std::invalid_argument(
-            "cuda::pw::PW: NLCC forces need Gamma RKS fixed/FD, collinear "
-            "Gamma fixed (both spins populated) or FD, or restricted FD on a "
-            "k mesh");
     std::unique_ptr<internal::FrozenFunctionalWorkspace> frozen;
     if (frozen_slice && (forces_out || stress_out || force_target))
         frozen = std::make_unique<internal::FrozenFunctionalWorkspace>(
@@ -560,30 +586,21 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     AccReal e_band = 0;
     cpu::pw::internal::RestrictedBands bands(
         use_smear && !spin_polarized ? n_kpts : 0);
-    // Qualified filling on the plain PW plan runs as one resident device
-    // graph: Davidson, filling, density, mixing and the convergence test all
-    // stay on the stream; the host reads one FermiState at the end.
-    const int limit = budget < 0 ? max_iter : budget;
-    const auto components = this->plan_.components();
-    const bool plain =
-        std::all_of(components.begin(), components.end(), [&](auto* component) {
-            return component == &loop_->veff_stage
-                   || component == &loop_->diag_stage
-                   || component == &loop_->density_stage
-                   || component == &loop_->mix_stage
-                   || component == &loop_->criterion;
-        });
-    const bool resident =
-        (frozen_slice
-         || (smearing == electronic::Smearing::fermi_dirac && n_kpts == 1
-             && prob.mesh.gv_k[0].kvec.norm_squared() == 0))
-        && limit > 0 && this->criteria_.size() == 1
-        && this->criteria_[0] == &loop_->criterion && plain
-        && CUDART_VERSION >= 12040;
     if (use_smear || resident)
         solver.ensure_ritz_cache(spin_polarized ? 2 : 1);
+    std::unique_ptr<internal::TsDispersion> ts;
+    if (const auto* model = std::get_if<ATV::pw::TS>(&dispersion)) {
+        if (!resident || spin_polarized || !frozen_slice)
+            throw std::invalid_argument(
+                "CUDA PW TS requires resident restricted Gamma Fermi-Dirac");
+        ts = std::make_unique<internal::TsDispersion>(
+            frame, prob, model->shell_tolerance_ha, den.stream());
+        den.ts = ts.get();
+    }
     auto publish_scf = [&](const internal::FermiState& final) {
         constexpr double ry = cpu::pw::qe_units::rydberg_to_hartree;
+        if (ts)
+            ts->publish(result_);
         if (final.converged)
             cpu::pw::internal::log_free_energy(
                 final.band, final.hartree, final.rho_vxc, final.xc,
@@ -610,7 +627,7 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     const bool require_convergence = stress_out && !stress_kept;
     std::unique_ptr<internal::DeviceDensity> predictor;
     if (resident) {
-        if (use_smear && !spin_polarized && xc == cpu::xc::XCType::PBE
+        if (!ts && use_smear && !spin_polarized && xc == cpu::xc::XCType::PBE
             && limit > 1
             && band_target < cpu::pw::internal::BandTolerance::kInitialHa)
             predictor = std::make_unique<internal::DeviceDensity>(
@@ -630,6 +647,8 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                              frozen ? frozen->scf_destination() : nullptr,
                              smearing, n_alpha, prob.mesh.kg.weights,
                              predictor.get(), requested);
+        if (ts && !frozen)
+            ts->stage();
         if (!frozen)
             publish_scf(
                 solver.retrieve_fermi(strain_bands_, prob.mesh.kg.weights));
@@ -922,6 +941,8 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
     if (frozen) {
         auto* parent = this->borrowed_backend_ ? &device : nullptr;
         frozen->enqueue(den, solver, result_, parent);
+        if (ts)
+            ts->stage();
         const auto status =
             frozen->retrieve(forces_out, parent ? nullptr : stress_out);
         if (resident)
@@ -933,6 +954,9 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                        ? DerivativePublication::device_committed
                        : DerivativePublication::ordinary;
         }
+        if (ts)
+            throw std::runtime_error(
+                "CUDA PW TS requires certified derivatives");
         // A stress only kept for a later stress() call is not worth the
         // fallback's strain solves; that later call computes it on demand.
         if (stress_kept)
@@ -996,8 +1020,6 @@ PWResult& PW::evaluate_(const cpu::Frame& geometry,
         return result_;
     }
     validate_members();
-    result_ = PWResult{};
-    cached_stress_.reset();
     if (stress_out && !(geometry.box.volume() > 0))
         throw std::invalid_argument(
             "cuda::pw::PW::stress: non-positive cell volume");
@@ -1070,6 +1092,10 @@ std::array<double, 6> PW::stress(cpu::Frame& frame) {
 
 void PW::build_on(cuda::Context& ctx, cuda::Frame& frame) {
     validate_members();
+    if (std::holds_alternative<ATV::pw::TS>(dispersion))
+        throw std::invalid_argument(
+            "CUDA PW TS requires standalone execution. Nested evaluations "
+            "cannot rebuild the TS grid during a parent step.");
     this->build_borrowed_(ctx, frame);
 }
 void PW::destroy_on(cuda::Context& ctx, cuda::Frame& frame) {
@@ -1079,8 +1105,6 @@ void PW::destroy_on(cuda::Context& ctx, cuda::Frame& frame) {
 }
 int PW::run_nested_erased(cuda::Context& ctx, cuda::Frame& device, int budget) {
     validate_members();
-    result_ = PWResult{};
-    cached_stress_.reset();
     if (!this->borrowed_backend_ || ctx.exec.backend != this->borrowed_backend_
         || this->borrowed_frame_ != &device)
         throw std::logic_error(

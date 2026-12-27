@@ -23,7 +23,10 @@ def test_cuda_pw_smearing():
         solver.smearing = "typo"
 
 
-def test_cuda_pw_run_and_derivatives():
+@pytest.mark.parametrize(("mesh", "filling"), [
+    (1, "methfessel_paxton"), (1, "none"), (1, "gaussian"), (2, "fermi_dirac"),
+])
+def test_cuda_pw_run_and_derivatives(mesh, filling):
     from atomiverse.pw import CudaPW, GthPseudopotential, PW, PWResult
 
     potential = GthPseudopotential(14, "GTH-PBE-q4")
@@ -38,8 +41,8 @@ def test_cuda_pw_run_and_derivatives():
         atoms.insert("atomic_number", np.full(2, 14, dtype=np.uint32))
         atoms.insert("mass", np.full(2, 28.0855))
         frame["atoms"] = atoms
-        solver = method(potentials=[potential], ecut_ry=12., k_mesh=1, xc="PBE")
-        solver.smearing = "methfessel_paxton"
+        solver = method(potentials=[potential], ecut_ry=12., k_mesh=mesh, xc="PBE")
+        solver.smearing = filling
         solver.extra_bands = 2
         solver.max_iter = 200
         solver.mix_beta = .2

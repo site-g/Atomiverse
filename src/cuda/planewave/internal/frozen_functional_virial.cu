@@ -12,6 +12,7 @@
 #include "atomiverse/cuda/planewave/internal/frozen_functional_virial.cuh"
 #include "atomiverse/cuda/planewave/internal/grid_map.cuh"
 #include "atomiverse/cuda/planewave/internal/pw_forces.cuh"
+#include "atomiverse/cuda/planewave/internal/ts_dispersion.cuh"
 #include "atomiverse/cuda/planewave/internal/xc_frozen_virial.cuh"
 #include <algorithm>
 #include <cmath>
@@ -833,6 +834,7 @@ struct FrozenFunctionalWorkspace::Impl {
                               && ions.n_elec <= 2LL * bands
                               && std::isfinite(width_ha) && width_ha > 0));
             require((functional == cpu::xc::XCType::LSDA
+                     || functional == cpu::xc::XCType::PZ81
                      || cpu::xc::has_pbe_correlation(functional))
                         && stream && bands > 0
                         && (weights.size() > 1
@@ -1094,7 +1096,7 @@ struct FrozenFunctionalWorkspace::Impl {
                     functional, *quad, dh, dk, dl, Gview.x, Gview.y, Gview.z,
                     ng0, fields.density[0], 1, volume_bohr, gga, stream);
             else
-                evaluate_lsda_frozen_virial(*quad, dh, dk, dl, ng0,
+                evaluate_lsda_frozen_virial(functional, *quad, dh, dk, dl, ng0,
                                             fields.density[0], 1, volume_bohr,
                                             xc, stream);
             if (core)
@@ -1132,6 +1134,9 @@ struct FrozenFunctionalWorkspace::Impl {
         }
         final_orbital_density(den, solver, spin_view);
         enqueue_derivatives(den);
+        if (den.ts)
+            den.ts->add_derivatives(need_force ? forces : nullptr,
+                                    need_stress ? terms[6].virial_ha : nullptr);
         certify_frozen_derivatives(terms, forces, rho_ref, den.device_rho_G(),
                                    rho_orb, ng0, natoms, need_force,
                                    need_stress, device_certificate, conversion,

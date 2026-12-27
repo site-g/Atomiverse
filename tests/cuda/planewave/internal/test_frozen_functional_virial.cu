@@ -186,6 +186,16 @@ TEST(FrozenFunctionalVirial,
     }
 }
 
+TEST(FrozenFunctionalVirial, ClassifyFrozenSpinDomainAcceptsPz81Endpoint) {
+    Input input;
+    input.gga = false;
+    input.rho[1].assign(nr, 0.);
+    const auto r = classify(input);
+    EXPECT_EQ(r.finite, 1u);
+    EXPECT_EQ(r.violations, 0u);
+    EXPECT_DOUBLE_EQ(r.max_abs_zeta, 1.);
+}
+
 // A literal PSD orbital density |0.1*sin(2*pi*x)|^2 has legitimate nodes.
 // The classifier rejects its regulated domain; this does not qualify that
 // domain's point derivative or numerical strain law.

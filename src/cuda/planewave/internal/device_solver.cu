@@ -21,6 +21,7 @@
 #include "atomiverse/cuda/device/launch.cuh"
 #include "atomiverse/cuda/planewave/internal/device_density.cuh"
 #include "atomiverse/cuda/planewave/internal/device_solver.cuh"
+#include "atomiverse/cuda/planewave/internal/ts_dispersion.cuh"
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -526,7 +527,7 @@ __global__ void check_projection(const DavidsonState* panel,
 
 __global__ void finish_iteration(FermiState* state, const double* terms,
                                  double ewald, double tolerance, int budget,
-                                 double target, bool adaptive,
+                                 double target, bool adaptive, const double* ts,
                                  cudaGraphConditionalHandle handle) {
     state->previous = state->energy;
     state->hartree = terms[1];
@@ -537,6 +538,8 @@ __global__ void finish_iteration(FermiState* state, const double* terms,
     if (state->iterations
         && state->residual <= cpu::pw::internal::XcPredictor::kAnchorResidual)
         state->anchored = true;
+    if (ts)
+        state->energy += *ts;
     state->residual = terms[4];
     const double current =
         state->iterations
@@ -1567,6 +1570,8 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         density.exchange_correlation_spin();
     else {
         density.exchange_correlation(predictor, state, tolerance_, budget);
+        if (density.ts)
+            density.update_ts();
         density.assemble_veff();
     }
     for (int spin = 0; spin < channels; ++spin) {
@@ -1619,8 +1624,9 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         density.mix_spin(0, &state->iterations);
     else
         density.mix(0, &state->iterations);
-    finish_iteration<<<1, 1, 0, stream_>>>(state, terms, ewald, tolerance,
-                                           budget, tolerance_, adaptive, outer);
+    finish_iteration<<<1, 1, 0, stream_>>>(
+        state, terms, ewald, tolerance, budget, tolerance_, adaptive,
+        density.ts ? density.ts->correction() : nullptr, outer);
     end_capture();
     // finish_iteration already wrote the free energy. In particular, the
     // twelve independent strain solves consume no final potential or bands.
@@ -1662,6 +1668,8 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         density.exchange_correlation_spin();
     else {
         density.exchange_correlation();
+        if (density.ts)
+            density.update_ts();
         density.assemble_veff();
     }
     if (!destination) {
