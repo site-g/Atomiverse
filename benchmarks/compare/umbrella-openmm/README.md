@@ -20,6 +20,6 @@ Run `OMP_NUM_THREADS=1 python benchmarks/compare/umbrella-openmm/compare.py --de
 to alternate the same trajectory with the CPU on a GPU host. This mode
 needs no OpenMM installation. The GPU looks up the unique selected tags
 in parallel on each evaluation. One grid processes all windows,
-with each block handling one tuple size. The arrays `trajectory_s` and `reference_s` describe
-the selected device and its comparator respectively.
+with each block handling one tuple size. The `cpu_s` array is paired with
+`reference_s` for OpenMM or `cuda_s` for the GPU.
 The best times use only the trajectory column from the five timed pairs.

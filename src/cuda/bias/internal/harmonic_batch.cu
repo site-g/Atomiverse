@@ -122,7 +122,9 @@ __device__ void apply(Record& rec, const int* slots, Frame::Atoms a,
 }
 
 __host__ __device__ constexpr int scratch_size(int n) {
-    return n == 4 ? 2098 : n == 3 ? 256 : 0;
+    return n == 4   ? ATV::bias::internal::torsion_words
+           : n == 3 ? ATV::bias::internal::angle_words
+                    : 0;
 }
 // Keep a subgroup on one tuple kind. A single grid lets the three
 // kinds run concurrently without a launch per group or per window.

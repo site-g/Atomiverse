@@ -143,8 +143,9 @@ if __name__ == "__main__":
                 dict(
                     **settings,
                     trial=trial,
-                    trajectory_s=a,
-                    reference_s=b,
+                    cpu_s=a if device == "cpu" else b,
+                    cuda_s=a if device == "cuda" else None,
+                    reference_s=b if device == "cpu" else None,
                     initial_eV=[initial, initial_ref],
                     final_eV=[final, final_ref],
                 )
@@ -153,9 +154,15 @@ if __name__ == "__main__":
         )
         if trial:
             samples.append((a[-1], b[-1]))
-    best, oracle = np.min(samples, axis=0)
+    best, comparator = np.min(samples, axis=0)
     print(
         json.dumps(
-            dict(**settings, load_after=os.getloadavg(), t_s=best, t_reference_s=oracle)
+            dict(
+                **settings,
+                load_after=os.getloadavg(),
+                t_s=best,
+                t_oracle_s=comparator if device == "cpu" else None,
+                t_cpu_s=best if device == "cpu" else comparator,
+            )
         )
     )

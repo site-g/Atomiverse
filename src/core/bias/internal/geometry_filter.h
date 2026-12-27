@@ -8,7 +8,15 @@
 #define ATV_FILTER_HD
 #endif
 namespace ATV::bias::internal {
-// Nonoverlapping components, least significant first.
+
+// Two 8 by 8 products, each split into two parts.
+inline constexpr int angle_words = 256;
+// Each nonzero component occupies at least one distinct binary64 bit
+// position, from the smallest subnormal through the largest power.
+inline constexpr int torsion_words = 2098;
+
+// Nonoverlapping components, least significant first. Zero capacity
+// selects the caller-owned expansion workspace on the device.
 template <int Capacity>
 struct Expansion {
     std::conditional_t<Capacity == 0, double*, double[Capacity ? Capacity : 1]>
@@ -83,8 +91,8 @@ struct GeometryFilter {
 #if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
             Expansion<0> sum{scratch};
 #else
-            Expansion<256> sum;
-#endif // two 8 by 8 products, split into two parts
+            Expansion<angle_words> sum;
+#endif
             for (int sign = 1; sign >= -1; sign -= 2) {
                 const auto& x = u[(d + 3 + sign) % 3];
                 const auto& y = v[(d + 3 - sign) % 3];
@@ -106,12 +114,10 @@ struct GeometryFilter {
         ExactBond exact[3];
         for (int i = 0; i < 3; ++i)
             expand(r[i], r[i + 1], bonds[i], exact[i]);
-// Each nonzero component occupies at least one distinct binary64
-// bit position, from the smallest subnormal through the largest power.
 #if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
         Expansion<0> sum{scratch};
 #else
-        Expansion<2098> sum;
+        Expansion<torsion_words> sum;
 #endif
         auto product = [&](double x, double y, double z) {
             const double xy = x * y;
