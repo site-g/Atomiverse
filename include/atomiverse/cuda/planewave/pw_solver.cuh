@@ -189,10 +189,10 @@ class PW : public cuda::Driver<ATV::pw::Phase>, public cuda::DriverNode {
     PWResult& forces(cpu::Frame& frame);
 
     /// @brief One reference SCF plus six-component cell stress.
-    ///        Gamma RKS/UKS FD, qualified MP1 and nonempty fixed LSDA/PBE-family use
-    ///        certified unstrained final bands and closed-form assembly.
-    ///        UKS checks the orbital XC domain; finite floor/cap domains use
-    ///        the existing numerical epilogue after the two spin band solves.
+    ///        Fixed, FD, Gaussian and qualified MP1 plans use certified
+    ///        unstrained final bands for closed-form assembly. LSDA accepts
+    ///        an empty minority. GGA falls back to numerical strain for
+    ///        orbital densities outside its qualified derivative domain.
     ///        Other domains use frozen-density NSCF strain differences
     ///        (h=2e-3). Neither path starts another reference SCF.
     ///        Returns σ [eV/Å³] and writes
