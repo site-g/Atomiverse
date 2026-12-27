@@ -1,6 +1,7 @@
 #include "atomiverse/cuda/bias/harmonic_bias.cuh"
 
 #include <algorithm>
+#include <atomiverse/cuda/device/compat/cub/cub.cuh>
 #include <atomiverse/cuda/device/compat/thrust/binary_search.h>
 #include <atomiverse/cuda/device/compat/thrust/execution_policy.h>
 #include <stdexcept>
@@ -13,12 +14,19 @@
 #include "atomiverse/cuda/frame/precision.cuh"
 
 namespace ATV::cuda::bias::internal {
-struct Record {
-    int indices[4]{};
-    double k, center, cv = 0, energy = 0;
-    enum { ok, invalid_tag, undefined_cv } error = ok;
-};
 namespace {
+enum Error { ok, invalid_tag, undefined_cv };
+
+// Columns in arity order. The matching host pointers map back to the
+// original windows, independent of their registration order.
+struct Columns {
+    const int* indices;
+    const double *k, *center;
+    double *cv, *energy;
+    int* error;
+    int count;
+};
+
 // The inverse maps the translation selected by min_image back to integer
 // lattice coefficients. Expand from the original endpoints before rounding.
 struct Lattice {
@@ -43,42 +51,71 @@ struct Lattice {
     }
 };
 
-// One thread per owned atom. A second match makes the slot ambiguous
-// until the next lookup, even when the first match hasn't moved.
+__global__ void enumerate_rows(int* rows, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n)
+        rows[i] = i;
+}
+
+__global__ void resolve(const std::int64_t* sorted, const int* permutation,
+                        int n, const std::int64_t* selected, int count,
+                        int* rows) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count)
+        return;
+    auto tag = selected[i];
+    auto it = thrust::lower_bound(thrust::seq, sorted, sorted + n, tag);
+    rows[i] =
+        it == sorted + n || *it != tag || (it + 1 != sorted + n && it[1] == tag)
+            ? -1
+            : permutation[it - sorted];
+}
+
+// Internal sorts permute identities. Only moved slots need to be filled.
+// Input refresh instead clears every slot to catch newly duplicated tags.
+__global__ void validate(const std::int64_t* tags, int n,
+                         const std::int64_t* selected, int count, int* rows,
+                         int* moved) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count)
+        return;
+    int row = rows[i];
+    if (row < 0 || row >= n || tags[row] != selected[i]) {
+        rows[i] = -1;
+        atomicExch(moved, 1);
+    }
+}
+
 __global__ void lookup(const std::int64_t* tags, int n,
-                       const std::int64_t* selected, int count, int* rows) {
+                       const std::int64_t* selected, int count, int* rows,
+                       const int* moved) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= n)
+    if (i >= n || !*moved)
         return;
     const auto tag = tags[i];
     const auto it =
         thrust::lower_bound(thrust::seq, selected, selected + count, tag);
     if (it != selected + count && *it == tag) {
         int* slot = rows + (it - selected);
-        if (atomicCAS(slot, -1, i) != -1)
+        const int prior = atomicCAS(slot, -1, i);
+        if (prior != -1 && prior != i)
             atomicExch(slot, -2);
     }
 }
 
-__global__ void clear_errors(Record* records, int count) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < count)
-        records[i].error = Record::ok;
-}
-
 using Totals = ::cuda::std::array<double, 7>;
-template <int N>
-__device__ void apply(Record& rec, const int* slots, Frame::Atoms a,
+template <int N, bool Exact>
+__device__ void apply(Columns data, int index, const int* slots, Frame::Atoms a,
                       Box box_arg, ForceFault* fault, bool forces, bool stress,
-                      double* scratch, Totals& totals) {
-    if (rec.error != Record::ok)
+                      double* scratch, int* pending, Totals& totals) {
+    if (data.error[index] != ok)
         return;
     int rows[N];
 #pragma unroll
     for (int i = 0; i < N; ++i) {
-        rows[i] = slots[rec.indices[i]];
+        rows[i] = slots[data.indices[i * data.count + index]];
         if (rows[i] < 0) {
-            rec.error = Record::invalid_tag;
+            data.error[index] = invalid_tag;
             return;
         }
     }
@@ -92,18 +129,23 @@ __device__ void apply(Record& rec, const int* slots, Frame::Atoms a,
     }
     const auto box = box_arg.current().as<double>();
     ATV::bias::internal::Geometry g{};
-    if (!ATV::bias::internal::evaluate(
-            r,
-            [&box](double& x, double& y, double& z) { box.min_image(x, y, z); },
-            forces || stress, g,
-            ATV::bias::internal::GeometryFilter{Lattice{box}, scratch})
-        || !isfinite(g.value)) {
-        rec.error = Record::undefined_cv;
+    bool uncertain = false;
+    const bool valid = ATV::bias::internal::evaluate(
+        r, [&box](double& x, double& y, double& z) { box.min_image(x, y, z); },
+        forces || stress, g,
+        ATV::bias::internal::GeometryFilter<Lattice, !Exact>{
+            Lattice{box}, scratch, &uncertain});
+    if (uncertain) {
+        pending[1 + atomicAdd(pending, 1)] = index;
         return;
     }
-    const double d = g.value - rec.center, scale = -rec.k * d;
-    rec.cv = g.value;
-    rec.energy = 0.5 * rec.k * d * d;
+    if (!valid || !isfinite(g.value)) {
+        data.error[index] = undefined_cv;
+        return;
+    }
+    const double d = g.value - data.center[index], scale = -data.k[index] * d;
+    data.cv[index] = g.value;
+    data.energy[index] = 0.5 * data.k[index] * d * d;
     DeferredForceAdds<3 * N> adds;
     if (forces) {
 #pragma unroll
@@ -116,7 +158,7 @@ __device__ void apply(Record& rec, const int* slots, Frame::Atoms a,
     }
 
     adds.check(fault);
-    totals[0] = rec.energy;
+    totals[0] = data.energy[index];
     if (stress)
         g.virial(N, scale, totals.data() + 1);
 }
@@ -130,39 +172,57 @@ __host__ __device__ constexpr int scratch_size(int n) {
 // kinds run concurrently without a launch per group or per window.
 constexpr int block_size = warp::kSubgroupSize;
 struct Group {
-    Record* records;
+    int start, count, blocks;
+    int* pending;
     double* scratch;
-    int count, blocks;
 };
 
-template <int N>
-__device__ void apply_group(Group group, int block, const int* rows,
-                            Frame::Atoms atoms, Box box, ForceFault* fault,
-                            bool forces, bool stress, Totals& totals) {
+template <int N, bool Exact>
+__device__ void apply_group(Group group, int block, Columns data,
+                            const int* rows, Frame::Atoms atoms, Box box,
+                            ForceFault* fault, bool forces, bool stress,
+                            Totals& totals) {
     const int i = block * block_size + threadIdx.x;
     if (i >= group.count)
         return;
-    if constexpr (N > 2)
+    int index = group.start + i;
+    if constexpr (Exact) {
+        if (i >= *group.pending)
+            return;
+        index = group.pending[i + 1];
         group.scratch += size_t(i) * scratch_size(N);
-    apply<N>(group.records[i], rows, atoms, box, fault, forces, stress,
-             group.scratch, totals);
+    }
+    apply<N, Exact>(data, index, rows, atoms, box, fault, forces, stress,
+                    group.scratch, group.pending, totals);
 }
 
-__global__ void restrain(Group distances, Group angles, Group torsions,
-                         const int* rows, Frame::Atoms atoms, Box box,
-                         ForceFault* fault, bool forces, acc_t* energy,
+template <bool Exact>
+__global__ void restrain(Columns data, Group distances, Group angles,
+                         Group torsions, const int* rows, Frame::Atoms atoms,
+                         Box box, ForceFault* fault, bool forces, acc_t* energy,
                          acc_t* stress) {
     Totals totals{};
-    const int block = blockIdx.x;
-    if (block < distances.blocks)
-        apply_group<2>(distances, block, rows, atoms, box, fault, forces,
-                       stress, totals);
-    else if (block < distances.blocks + angles.blocks)
-        apply_group<3>(angles, block - distances.blocks, rows, atoms, box,
-                       fault, forces, stress, totals);
-    else
-        apply_group<4>(torsions, block - distances.blocks - angles.blocks, rows,
-                       atoms, box, fault, forces, stress, totals);
+    int block = blockIdx.x;
+    if constexpr (!Exact) {
+        if (block < distances.blocks)
+            apply_group<2, false>(distances, block, data, rows, atoms, box,
+                                  fault, forces, stress, totals);
+        block -= distances.blocks;
+    }
+    if constexpr (Exact) {
+        const bool angle = block < angles.blocks;
+        const int first = (angle ? block : block - angles.blocks) * block_size;
+        if (first >= *(angle ? angles.pending : torsions.pending))
+            return;
+    }
+    if (block >= 0) {
+        if (block < angles.blocks)
+            apply_group<3, Exact>(angles, block, data, rows, atoms, box, fault,
+                                  forces, stress, totals);
+        else
+            apply_group<4, Exact>(torsions, block - angles.blocks, data, rows,
+                                  atoms, box, fault, forces, stress, totals);
+    }
     if (!energy && !stress)
         return;
     using Reduce = cub::BlockReduce<Totals, block_size>;
@@ -185,16 +245,6 @@ void HarmonicBatch::append(HarmonicBias& window) {
     ++counts_[window.count_];
 }
 
-void HarmonicBatch::resolve(const BuildContext& ctx) {
-    auto stream = static_cast<cudaStream_t>(ctx.runtime.stream);
-    ATV_CUDA_CHECK(cudaMemsetAsync(rows_, -1, selected_ * sizeof(int), stream));
-    int n = ctx.frame.n_local();
-    if (n > 0)
-        lookup<<<grid_size(n), kDefaultBlock, 0, stream>>>(
-            ctx.frame.atoms.tag, n, tags_, selected_, rows_);
-    ATV_CUDA_CHECK(cudaGetLastError());
-}
-
 void HarmonicBatch::build(const BuildContext& ctx) {
     if (empty() || ctx.frame.row_counts)
         throw std::invalid_argument(
@@ -207,33 +257,69 @@ void HarmonicBatch::build(const BuildContext& ctx) {
     std::sort(tags.begin(), tags.end());
     tags.erase(std::unique(tags.begin(), tags.end()), tags.end());
     selected_ = tags.size();
-    std::vector<Record> records;
+    const int count = windows_.size();
+    const int n = ctx.frame.n_local();
+    if (!n)
+        throw std::runtime_error(
+            "HarmonicBias: provide each selected tag exactly once locally");
+    std::vector<int> indices(4 * count);
+    std::vector<double> parameters(2 * count);
     size_t words = 0;
-    for (auto w : windows_) {
-        Record rec{};
-        rec.k = w->k_;
-        rec.center = w->center_;
+    for (int j = 0; j < count; ++j) {
+        auto w = windows_[j];
+        parameters[j] = w->k_;
+        parameters[count + j] = w->center_;
         for (int i = 0; i < w->count_; ++i)
-            rec.indices[i] =
+            indices[i * count + j] =
                 std::lower_bound(tags.begin(), tags.end(), w->tags_[i])
                 - tags.begin();
-        records.push_back(rec);
         words += scratch_size(w->count_);
     }
     try {
-        ATV_CUDA_CHECK(device_malloc(&tags_, tags.size() * sizeof(*tags_)));
-        ATV_CUDA_CHECK(device_malloc(&rows_, tags.size() * sizeof(int)));
+        auto stream = static_cast<cudaStream_t>(ctx.runtime.stream);
         ATV_CUDA_CHECK(
-            device_malloc(&records_, records.size() * sizeof(Record)));
-        if (words)
-            ATV_CUDA_CHECK(device_malloc(&scratch_, words * sizeof(double)));
+            device_malloc(&tags_, (tags.size() + n) * sizeof(*tags_)));
+        ATV_CUDA_CHECK(
+            device_malloc(&rows_, (tags.size() + 2ULL * n) * sizeof(int)));
+        ATV_CUDA_CHECK(device_malloc(&indices_, indices.size() * sizeof(int)));
+        ATV_CUDA_CHECK(
+            device_malloc(&parameters_, parameters.size() * sizeof(double)));
+        ATV_CUDA_CHECK(
+            device_malloc(&results_, parameters.size() * sizeof(double)));
+        ATV_CUDA_CHECK(device_malloc(&errors_, count * sizeof(int)));
+        ATV_CUDA_CHECK(device_malloc(&pending_, (3 + counts_[3] + counts_[4])
+                                                    * sizeof(int)));
         ATV_CUDA_CHECK(cudaMemcpy(tags_, tags.data(),
                                   tags.size() * sizeof(*tags_),
                                   cudaMemcpyHostToDevice));
-        ATV_CUDA_CHECK(cudaMemcpy(records_, records.data(),
-                                  records.size() * sizeof(Record),
+        ATV_CUDA_CHECK(cudaMemcpy(indices_, indices.data(),
+                                  indices.size() * sizeof(int),
                                   cudaMemcpyHostToDevice));
-        resolve(ctx);
+        ATV_CUDA_CHECK(cudaMemcpy(parameters_, parameters.data(),
+                                  parameters.size() * sizeof(double),
+                                  cudaMemcpyHostToDevice));
+        ATV_CUDA_CHECK(
+            cudaMemsetAsync(errors_, 0, count * sizeof(int), stream));
+        ATV_CUDA_CHECK(cudaMemsetAsync(
+            results_, 0, parameters.size() * sizeof(double), stream));
+
+        // Sort only during setup. Reuse CUB's workspace for exact predicates.
+        auto* sorted = tags_ + selected_;
+        auto* original = rows_ + selected_;
+        auto* permutation = original + n;
+        enumerate_rows<<<grid_size(n), kDefaultBlock, 0, stream>>>(original, n);
+        size_t bytes = 0;
+        auto sort = [&](void* temp) {
+            ATV_CUDA_CHECK(cub::DeviceRadixSort::SortPairs(
+                temp, bytes, ctx.frame.atoms.tag, sorted, original, permutation,
+                n, 0, 64, stream));
+        };
+        sort(nullptr);
+        ATV_CUDA_CHECK(
+            device_malloc(&scratch_, std::max(bytes, words * sizeof(double))));
+        sort(scratch_);
+        resolve<<<grid_size(selected_), kDefaultBlock, 0, stream>>>(
+            sorted, permutation, n, tags_, selected_, rows_);
         ATV_CUDA_CHECK(cudaStreamSynchronize(
             static_cast<cudaStream_t>(ctx.runtime.stream)));
         std::vector<int> rows(selected_);
@@ -249,58 +335,81 @@ void HarmonicBatch::build(const BuildContext& ctx) {
 }
 
 void HarmonicBatch::invalidate_inputs(InputChange, const BuildContext& ctx) {
-    const int count = windows_.size();
-    clear_errors<<<grid_size(count), kDefaultBlock, 0,
-                   static_cast<cudaStream_t>(ctx.runtime.stream)>>>(records_,
-                                                                    count);
-    ATV_CUDA_CHECK(cudaGetLastError());
+    auto stream = static_cast<cudaStream_t>(ctx.runtime.stream);
+    ATV_CUDA_CHECK(
+        cudaMemsetAsync(errors_, 0, windows_.size() * sizeof(int), stream));
+    ATV_CUDA_CHECK(cudaMemsetAsync(rows_, -1, selected_ * sizeof(int), stream));
 }
 
 void HarmonicBatch::launch(const LaunchContext& ctx) {
     auto& f = ctx.frame;
-    resolve({ctx.runtime, f});
-    auto* rec = records_;
-    auto* scratch = scratch_;
+    auto stream = static_cast<cudaStream_t>(ctx.runtime.stream);
+    int n = f.n_local();
+    int count = windows_.size();
+    Columns data{indices_, parameters_,      parameters_ + count,
+                 results_, results_ + count, errors_,
+                 count};
+    // One flag for remapping and one compact queue per filtered arity.
+    int* angles = pending_ + 1;
+    int* torsions = angles + counts_[3] + 1;
+    ATV_CUDA_CHECK(cudaMemsetAsync(pending_, 0, 2 * sizeof(int), stream));
+    ATV_CUDA_CHECK(cudaMemsetAsync(torsions, 0, sizeof(int), stream));
+    validate<<<grid_size(selected_), kDefaultBlock, 0, stream>>>(
+        f.atoms.tag, n, tags_, selected_, rows_, pending_);
+    lookup<<<grid_size(n), kDefaultBlock, 0, stream>>>(
+        f.atoms.tag, n, tags_, selected_, rows_, pending_);
     Group groups[3];
-    int blocks = 0;
-    for (int n = 2; n <= 4; ++n) {
-        const int count = counts_[n];
-        const int nb = count ? grid_size(count, block_size) : 0;
-        groups[n - 2] = {rec, scratch, count, nb};
-        rec += count;
+    int blocks = 0, start = 0;
+    auto* scratch = scratch_;
+    for (int arity = 2; arity <= 4; ++arity) {
+        const int size = counts_[arity];
+        const int nb = size ? grid_size(size, block_size) : 0;
+        groups[arity - 2] = {start, size, nb, arity == 3 ? angles : torsions,
+                             scratch};
+        start += size;
         blocks += nb;
-        if (count && n > 2)
-            scratch += size_t(count) * scratch_size(n);
+        scratch += size_t(size) * scratch_size(arity);
     }
-    restrain<<<blocks, block_size, 0,
-               static_cast<cudaStream_t>(ctx.runtime.stream)>>>(
-        groups[0], groups[1], groups[2], rows_, f.atoms, ctx.runtime.host_box,
-        f.force_fault, ctx.forces_requested,
-        ctx.energy_requested ? &f.scalars->energy : nullptr,
-        ctx.stress_requested ? f.scalars->stress : nullptr);
-    ATV_CUDA_CHECK(cudaGetLastError());
+    auto submit = [&]<bool Exact>(int grid) {
+        restrain<Exact><<<grid, block_size, 0, stream>>>(
+            data, groups[0], groups[1], groups[2], rows_, f.atoms,
+            ctx.runtime.host_box, f.force_fault, ctx.forces_requested,
+            ctx.energy_requested ? &f.scalars->energy : nullptr,
+            ctx.stress_requested ? f.scalars->stress : nullptr);
+        ATV_CUDA_CHECK(cudaGetLastError());
+    };
+    submit.template operator()<false>(blocks);
+    if (blocks > groups[0].blocks)
+        submit.template operator()<true>(blocks - groups[0].blocks);
 }
 
 void HarmonicBatch::on_retrieve(const BuildContext&) {
-    std::vector<Record> records(windows_.size());
-    ATV_CUDA_CHECK(cudaMemcpy(records.data(), records_,
-                              records.size() * sizeof(Record),
+    const size_t count = windows_.size();
+    std::vector<double> results(2 * count);
+    std::vector<int> errors(count);
+    ATV_CUDA_CHECK(cudaMemcpy(results.data(), results_,
+                              results.size() * sizeof(double),
                               cudaMemcpyDeviceToHost));
-    for (size_t i = 0; i < records.size(); ++i) {
-        auto& rec = records[i];
-        if (rec.error == Record::invalid_tag)
+    ATV_CUDA_CHECK(cudaMemcpy(errors.data(), errors_, count * sizeof(int),
+                              cudaMemcpyDeviceToHost));
+    for (size_t i = 0; i < count; ++i) {
+        if (errors[i] == invalid_tag)
             throw std::runtime_error(
                 "HarmonicBias: provide each selected tag exactly once locally");
-        if (rec.error == Record::undefined_cv)
+        if (errors[i] == undefined_cv)
             throw std::runtime_error("HarmonicBias: undefined CV geometry");
-        windows_[i]->last_cv_ = rec.cv;
-        windows_[i]->last_u_ = rec.energy;
+        windows_[i]->last_cv_ = results[i];
+        windows_[i]->last_u_ = results[count + i];
     }
 }
 
 void HarmonicBatch::destroy(const DestroyContext&) {
     ATV_CUDA_CHECK(cudaFree(std::exchange(scratch_, nullptr)));
-    ATV_CUDA_CHECK(cudaFree(std::exchange(records_, nullptr)));
+    ATV_CUDA_CHECK(cudaFree(std::exchange(indices_, nullptr)));
+    ATV_CUDA_CHECK(cudaFree(std::exchange(parameters_, nullptr)));
+    ATV_CUDA_CHECK(cudaFree(std::exchange(results_, nullptr)));
+    ATV_CUDA_CHECK(cudaFree(std::exchange(errors_, nullptr)));
+    ATV_CUDA_CHECK(cudaFree(std::exchange(pending_, nullptr)));
     ATV_CUDA_CHECK(cudaFree(std::exchange(rows_, nullptr)));
     ATV_CUDA_CHECK(cudaFree(std::exchange(tags_, nullptr)));
 }

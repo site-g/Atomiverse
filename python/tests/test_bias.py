@@ -111,9 +111,15 @@ def test_md_retains_temporary_right_angle(tagged, device):
 
 
 @needs("ATV_BUILD_PATH")
-def test_planar_torsion(tagged, device):
+def test_mixed_windows_with_planar_torsion(tagged, device):
     bias = av.HarmonicBias(av.DihedralCV(10, 11, 13, 12), 2, -0.5, device=device)
-    av.Evaluate(units="lj", device=device).set_evaluator(bias).run(tagged)
+    distance = av.HarmonicBias(av.DistanceCV(10, 11), 2, 2.4, device=device)
+    angle = av.HarmonicBias(av.AngleCV(10, 11, 13), 2, 0, device=device)
+    driver = av.Evaluate(units="lj", device=device)
+    driver.set_evaluator(bias).set_evaluator(distance).set_evaluator(angle).run(tagged)
+    assert distance.last_cv() == pytest.approx(3.4)
+    assert angle.last_cv() == pytest.approx(pi / 2)
+    assert tagged.meta["energy"] == pytest.approx(1.25 + (pi / 2) ** 2)
     assert bias.last_cv() == pytest.approx(0, abs=1e-14)
     assert bias.last_bias_energy() == pytest.approx(0.25)
 
@@ -167,7 +173,7 @@ def test_trans_after_bond_subtraction(image):
 
 @needs("ATV_BUILD_PATH")
 @pytest.mark.parametrize("image", [0, 20])
-def test_collinear_angle_after_bond_subtraction(image):
+def test_collinear_angle_after_bond_subtraction(image, device):
     # The imaged legs are (1-t, 1, 0) and exactly -3 times that vector.
     t = 2.0**-53
     frame = molpy.Frame()
@@ -180,8 +186,8 @@ def test_collinear_angle_after_bond_subtraction(image):
     atoms.insert("y", np.array([1.0, 0.0, -3.0]))
     atoms.insert("z", np.zeros(3))
     frame["atoms"] = atoms
-    bias = av.HarmonicBias(av.AngleCV(1, 2, 3), 1, 0)
-    av.Evaluate(units="metal").set_evaluator(bias).run(frame)
+    bias = av.HarmonicBias(av.AngleCV(1, 2, 3), 1, 0, device=device)
+    av.Evaluate(units="metal", device=device).set_evaluator(bias).run(frame)
     assert bias.last_cv() == pi
     for axis in "xyz":
         np.testing.assert_array_equal(frame["atoms"]["f" + axis], 0)

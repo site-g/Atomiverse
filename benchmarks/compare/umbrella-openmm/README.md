@@ -18,8 +18,9 @@ of re-evaluating reordered rows. The trajectory includes initial tag
 resolution and one initial plus one force evaluation per step.
 Run `OMP_NUM_THREADS=1 python benchmarks/compare/umbrella-openmm/compare.py --device cuda`
 to alternate the same trajectory with the CPU on a GPU host. This mode
-needs no OpenMM installation. The GPU looks up the unique selected tags
-in parallel on each evaluation. One grid processes all windows,
-with each block handling one tuple size. The `cpu_s` array is paired with
+needs no OpenMM installation. The GPU validates cached tag selections
+in parallel on each evaluation. One grid processes all windows, with
+each block handling one tuple size. A second grid resolves uncertain
+angles and torsions before applying their forces. The `cpu_s` array is paired with
 `reference_s` for OpenMM or `cuda_s` for the GPU.
 The best times use only the trajectory column from the five timed pairs.

@@ -6,7 +6,6 @@
 namespace ATV::cuda::bias {
 class HarmonicBias;
 namespace internal {
-struct Record;
 
 // Each driver owns its bindings and device storage. Only retrieved diagnostics
 // are written back to the borrowed windows.
@@ -34,9 +33,12 @@ class HarmonicBatch final : public Potential {
     int selected_ = 0;
     std::int64_t* tags_ = nullptr;
     int* rows_ = nullptr;
-    Record* records_ = nullptr;
+    int* indices_ = nullptr;
+    double* parameters_ = nullptr;
+    double* results_ = nullptr;
+    int* errors_ = nullptr;
+    int* pending_ = nullptr;
     double* scratch_ = nullptr;
-    void resolve(const BuildContext&);
 };
 } // namespace internal
 } // namespace ATV::cuda::bias

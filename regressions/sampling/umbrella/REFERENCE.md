@@ -141,17 +141,23 @@ Compile the same client as a CUDA translation unit to select
 objects and deck. Compare both row orders against OpenMM and each other
 using the component tolerances above.
 
-A driver groups the windows by tuple size. Setup sorts the unique selected
-tags and maps each window to slots in that table. Each evaluation clears
-the slots and searches the table in parallel, once per owned atom.
-A second atomic claim marks a duplicate even if the previous row is
-unchanged. Missing and ambiguous slots cause a sticky error until input
-refresh. For N atoms, S selected tags and W windows the work is
-O(N log(S + 1) + W) and storage is O(S + W). A native tuple uses the
-same batch with one record.
+The Python driver groups windows by tuple size and keeps a pointer to
+each original window in that order. Setup sorts owned tag–row pairs
+with a device radix sort. A binary search per selected tag rejects
+missing or duplicate matches. Each evaluation validates the cached rows.
+After a permutation, threads search the selected tags in parallel to
+repopulate moved slots. Input refresh clears all slots so a duplicate
+outside the cached rows also triggers an error. Errors persist until the
+next refresh. For N atoms, S selected tags and W windows the storage is
+O(N + S + W). Validation and evaluation cost O(N + S + W), including
+the predicated lookup grid. Remapping adds O(N log(S + 1)) work.
+A native tuple uses the same batch with one window.
 
-One thread evaluates each tuple in FP64. The filtered determinants below
-use per-window scratch allocated during setup. The spring contributes
+One thread evaluates each tuple in FP64. Uncertain angles and torsions
+append their indices to separate device queues with atomic counters.
+A second grid reads those counts and evaluates the filtered determinants
+in preallocated scratch. Only the resolving pass applies the spring.
+The spring contributes
 −k(ξ−ξ₀)∇ξ through the Frame force codec. Each block reduces energies
 and the six force moments before quantization. Retrieval copies the
 per-window coordinates and energies to the original Python objects.

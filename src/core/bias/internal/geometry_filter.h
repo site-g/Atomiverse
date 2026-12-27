@@ -53,10 +53,11 @@ struct Expansion {
 // Two endpoints and three split products per component.
 using ExactBond = Expansion<8>[3];
 
-template <class Lattice>
+template <class Lattice, bool Defer = false>
 struct GeometryFilter {
     Lattice expand;
     double* scratch = nullptr;
+    bool* uncertain = nullptr;
 
     // Translation can cancel most of a bond, so include the pre-image scale.
     ATV_FILTER_HD static double scale(const double* from, const double* to,
@@ -81,6 +82,11 @@ struct GeometryFilter {
         const double area = std::sqrt(ATV::bias::internal::dot(n, n));
         if (area > roundoff * scale(r[1], r[0], a) * scale(r[1], r[2], b))
             return area;
+
+        if constexpr (Defer) {
+            *uncertain = true;
+            return 0;
+        }
 
         // Reconstruct both legs before normalizing. Even the sign of a
         // determinant can be lost in the endpoint subtractions.
@@ -147,8 +153,12 @@ struct GeometryFilter {
         double bound = roundoff;
         for (int i = 0; i < 3; ++i)
             bound *= scale(r[i], r[i + 1], bonds[i]);
-        if (std::abs(triple) <= bound)
-            triple = expanded_triple(r, bonds);
+        if (std::abs(triple) <= bound) {
+            if constexpr (Defer)
+                *uncertain = true;
+            else
+                triple = expanded_triple(r, bonds);
+        }
         return triple * t.b2_len * t.n1_inv * t.n2_inv;
     }
 };
