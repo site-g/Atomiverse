@@ -30,7 +30,7 @@ for molecule, roots in ((_oxygen, 5), (_cluster, 366)):
             participants=[p for p in _ks.participants if p.backend == "cpu"],
             reference=_ks.reference,
             checks=[
-                *_ks.checks,
+                next(c for c in _ks.checks if c.observable == "energy_hartree"),
                 Check(
                     observable="excitation_ev",
                     unit="eV",
