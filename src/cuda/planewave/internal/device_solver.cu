@@ -522,6 +522,9 @@ __global__ void finish_iteration(FermiState* state, const double* terms,
                                  double target, bool adaptive,
                                  cudaGraphConditionalHandle handle) {
     state->previous = state->energy;
+    state->hartree = terms[1];
+    state->rho_vxc = terms[2];
+    state->xc = terms[0];
     state->energy = state->band - 2 * terms[1] - terms[2] + terms[1] + terms[0]
                     + ewald + state->entropy_energy;
     if (state->iterations

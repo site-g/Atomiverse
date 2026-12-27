@@ -816,6 +816,14 @@ PWEnergyTerms iteration_energy(const PWWorkspace& ws, AccReal e_band,
                                 ew_total);
 }
 
+void log_free_energy(double band, double hartree, double rho_vxc, double xc,
+                     double ewald, double entropy) {
+    if (log_rank0())
+        ATV_DEBUG("[pw] free_energy_ha band={:.17g} hartree={:.17g} "
+                  "rho_vxc={:.17g} xc={:.17g} ewald={:.17g} entropy={:.17g}",
+                  band, hartree, rho_vxc, xc, ewald, entropy);
+}
+
 void log_iteration_energy(const PWEnergyTerms& terms, const PWWorkspace& ws,
                           AccReal ew_total, int iter) {
     if (!log_rank0())

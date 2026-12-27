@@ -255,6 +255,10 @@ PWEnergyTerms combine_energy_terms(AccReal e_band, AccReal e_h,
 PWEnergyTerms iteration_energy(const PWWorkspace& ws, AccReal e_band,
                                AccReal ew_total, AccReal vol_bohr);
 
+/// @brief Trace converged free-energy contractions in Hartree at round-trip precision.
+void log_free_energy(double band, double hartree, double rho_vxc, double xc,
+                     double ewald, double entropy);
+
 /// @brief Emit the per-iteration SCF energy summary as a rank-0-only
 ///        ATV_DEBUG line — the single formatter path shared by the CPU
 ///        (`PW::run`) and CUDA (`cuda::pw::PW::run`) SCF loops.
