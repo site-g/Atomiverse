@@ -3,12 +3,42 @@
 #include "atomiverse/cpu/scf/methods.h"
 #include "cuda-uhf.h"
 #ifdef __CUDACC__
+#include "atomiverse/cuda/device/error.cuh"
+#include "atomiverse/cuda/evaluate/evaluate.cuh"
 #include "atomiverse/cuda/frame/types.cuh"
 #include "atomiverse/cuda/scf/uhf.cuh"
 #include <string_view>
 #endif
 
 #include <vector>
+
+#ifdef __CUDACC__
+namespace {
+class CheckProbe final : public ATV::cuda::Component {
+  public:
+    int admitted = 0, launched = 0;
+    bool stop = false, valid = true;
+    std::string name() const override { return "check_probe"; }
+    int frequency() const override { return 3; }
+    void before_launch(const ATV::cuda::LaunchContext& ctx) override {
+        valid &= ctx.step == 3 * admitted && admitted == launched;
+        ++admitted;
+    }
+    void launch(const ATV::cuda::LaunchContext& ctx) override {
+        cudaStreamCaptureStatus capture{};
+        ATV_CUDA_CHECK(cudaStreamIsCapturing(
+            static_cast<cudaStream_t>(ctx.runtime.stream), &capture));
+        valid &= capture == cudaStreamCaptureStatusNone
+                 && ctx.step == 3 * launched && admitted == launched + 1;
+        ++launched;
+        if (stop) {
+            ctx.runtime.loop.status->stop_requested = true;
+            ctx.runtime.loop.status->reason = name();
+        }
+    }
+};
+} // namespace
+#endif
 
 int main() {
     using namespace ATV;
@@ -242,6 +272,52 @@ int main() {
                     }
             } else {
                 device.run(frame);
+            }
+            if (!forces && std::string_view(test.name) == "O2") {
+                for (bool nested : {false, true}) {
+                    CheckProbe probe;
+                    ATV::cuda::scf::UHF observed{BasisSet::STO3G, test.na,
+                                                 test.nb,         test.charge,
+                                                 1e-13,           200};
+                    observed.on(ATV::scf::Phase::check).add_ref(probe);
+                    observed.build();
+                    auto run = [&] {
+                        if (nested) {
+                            ATV::cuda::Evaluate parent;
+                            parent.on(evaluate::Phase::evaluate)
+                                .add_ref(observed);
+                            parent.build();
+                            parent.run(frame);
+                        } else {
+                            observed.run(frame);
+                        }
+                    };
+                    run();
+                    const int expected = (observed.iterations() + 2) / 3;
+                    std::printf("nested=%d admitted=%d launched=%d expected=%d "
+                                "valid=%d\n",
+                                nested, probe.admitted, probe.launched,
+                                expected, probe.valid);
+                    failures += !probe.valid || expected < 3
+                                || probe.launched != expected
+                                || probe.admitted != expected
+                                || !observed.converged();
+                    probe.admitted = probe.launched = 0;
+                    probe.stop = true;
+                    bool rejected = false;
+                    try {
+                        run();
+                    } catch (const std::runtime_error& e) {
+                        rejected = std::string_view(e.what()).find(probe.name())
+                                   != std::string_view::npos;
+                    }
+                    std::printf("nested=%d rejected=%d reason=%s\n", nested,
+                                rejected, observed.stop_reason().c_str());
+                    failures += !rejected || observed.converged()
+                                || observed.stop_reason() != probe.name()
+                                || observed.iterations() != 1
+                                || probe.launched != 1;
+                }
             }
             std::printf("%s CUDA %.15f\n", test.name, device.energy());
             if (!device.last_scf_on_device() || !device.converged()
