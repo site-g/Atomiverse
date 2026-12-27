@@ -324,7 +324,7 @@ def atv_adapter(row: Row, system: System, participant: Participant, threads: int
             atoms.insert(key, xyz[:, index].copy())
         atoms.insert("atomic_number", np.asarray(system.atomic_numbers, dtype=np.uint32))
         # Mass is input completeness only; it does not enter molecular HF.
-        masses = {1: 1.008, 2: 4.003, 6: 12.011, 8: 15.999, 9: 18.998, 10: 20.180, 11: 22.990,
+        masses = {1: 1.008, 2: 4.003, 3: 6.94, 6: 12.011, 8: 15.999, 9: 18.998, 10: 20.180, 11: 22.990,
                   12: 24.305, 13: 26.982, 14: 28.085, 15: 30.974, 16: 32.06, 17: 35.45, 18: 39.948, 30: 65.38}
         atoms.insert("mass", np.asarray([masses[z] for z in system.atomic_numbers], dtype=np.float64))
         frame["atoms"] = atoms
@@ -555,7 +555,7 @@ def atv_adapter(row: Row, system: System, participant: Participant, threads: int
                     orbital_limit = min(orbital_limit, _TZVPPD_COMMUTATOR_LIMIT)
                 observed.update(
                     initial_guess="hcore" if method == "RHF" else "minao",
-                    initial_guess_observability="documented native policy for declared H/O systems; no public guess getter",
+                    initial_guess_observability="documented native policy for the declared systems; no public guess getter",
                     level_shift=float(solver.level_shift),
                     density_residual_tol=tol, abs_delta_energy_hartree_tol=tol, orbital_residual_tol=orbital_limit,
                     criterion_observability="native CUDA convergence contract; final residual values not exposed",
