@@ -268,3 +268,25 @@ and `forces(frame)` against PySCF. See `1bd722877/one.jsonl` and
 The RTX 5090 replay in `1bd722877/v-device.jsonl` covers RKS LSDA/STO-3G
 energy and diagnostics only. Accuracy passed. The 48-atom device run missed
 the CPU speed target. See `1bd722877/v-summary.jsonl` for the profile.
+
+## Round 15 replays
+
+Use the [backend lookup](#backend-lookup) for each ID on the product branch.
+The chapter links identify rows without a dedicated ID. The table records
+which client produced the evidence. Read the last column relative to the
+[slug directory](#landed-on-dev), without `final/`. For scripts importing
+`tools` or `benchmarks`, append the product root to the staged PYTHONPATH.
+Keep each job's extension copy private for the lifetime of its Python processes.
+
+| Slug and catalogue ID | Public entry point and replay from product root | Evidence by backend |
+| --- | --- | --- |
+| dftb2-k-pin · `dftb2-k-pin` | Run `regressions/semiempirical/dftb2/dftb2_k.py`. Call `DFTB2.stress(frame)` explicitly for both meshes. | CPU Python, 24-atom water against DFTB+ 26.1 in `independent-eca5e65b8.jsonl`. The separate carbon energy discrepancy also occurred on dev. |
+| gpw-periodic-python · `dft.gpw.periodic` | Run `regressions/gpw/pbe-family/python_rks.py` for `GpwDft.run(frame)` and `forces(frame)`. Use `--pin` only to regenerate CP2K observations. | CPU Python, three CP2K 2026.2 pins in `check-1ca30fa61/results.jsonl`. Native CUDA rows do not establish Python support. |
+| pw-external-nc-cuda · [External scalar NC provider](../../../../docs/roadmap/dft.md) | Follow `examples/extensions/nc/README.md` with the full example and relocated installation. Run `nc-extension si2` and `lifecycle` on CPU and `nc-extension cuda` on device. Check rejection followed by retry. | C++ CPU and RTX 5090 against QE 7.6 in `verify-vx-9720612b9.jsonl`. Si₈ device trials exceeded the CPU deadline. The elapsed bounds are incomplete timings. |
+| csvr-proof · [Bussi / CSVR](../../../../docs/roadmap/molecular-dynamics.md) | Run `OMP_NUM_THREADS=1 python -B -m benchmarks.compare.csvr.compare regressions/dynamics/csvr-equilibrium/equilibrium.jsonl` for CPU. The CUDA replay uses `trajectory(..., device="cuda")`. Compare kinetic energy moments for both group choices. | LAMMPS 20250722 and canonical moments, CPU and RTX 5090 in `verify-b0ec0163.jsonl`. Enable component profiling before reading component step counts. |
+| pppm-python · [ik PPPM](../../../../docs/roadmap/force-fields.md) | Build the `pppm-proof.cpp` witness per `regressions/longrange/pppm/REFERENCE.md`. With LAMMPS importable, pass the witness executable path to `regressions/longrange/pppm/replay.py`. The script selects CPU. Use the archived device records for CUDA, including pressure for MD virials. | CPU and RTX 5090, 70 requests and four live snapshots in `verify-86463bef6.jsonl`. Match the two 5³ requests to effective 6³ pins. |
+| anisotropic-relax-proof · `cell-aniso` | Set `d=regressions/minimizer/cell-relax`. With pipefail and one OpenMP thread run `python -B "$d/replay_python.py" \| grep -v '^\[' \| python -B "$d/check.py" --python`. For CUDA compile `replay.cpp` with `CELL_CUDA` and omit `--python` on the checker. | CPU Python and CUDA C++ against OpenMM in `verify.jsonl` and `verify-commands`. Check masked endpoints even for the large step budget. |
+| cis-grad · `excited-states.rhf.cis-grad` | Run `regressions/scf/tddft/cis-grad/check.py`. Use zero-based singlet indices with `TDA.forces(frame, state=s, h=0.0, analytic=True)`. Compare total forces to negative gradients. | CPU Python, water and formaldehyde against PySCF in `verify-b52e47785.jsonl`. CUDA energy evidence cannot verify forces. |
+| hremd-exchange-energy · `sampling.hremd` | Run `regressions/path/replica-exchange/check_hremd.py`. After `HRemd.run`, check receiving energies, tags and rejection rollback. | CPU Python, analytic harmonic exchange probability and 615 acceptances in 1,000 trials in `verify-7df1f69c9.jsonl`. |
+| pbe0-proof · [molecular KS IDs](#molecular-ks-campaign) | Select PBE0 in the RKS and UKS adapters in `benchmarks/scf/dft.py`. Check cold and warm energies and forces with the attested extension. | CPU Python, 14 energies and 57 force components against PySCF in `v9707-attested.jsonl` and `v9707-results.jsonl`. |
+| hf-rohf-proof · `hf.rohf.energy`, `hf.rohf.gradient` | Follow `merge-d57e9c4cc/commands.jsonl` for the four `benchmarks/scf/bench_rohf.py` rows. Check Frame writeback for energy and forces. | CPU Python, PySCF in `merge-d57e9c4cc/attested.jsonl` and `merge-d57e9c4cc/public.jsonl`. The 50-atom timing used STO-3G. The larger basis did not converge on that input. |

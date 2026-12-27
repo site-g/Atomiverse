@@ -10,27 +10,26 @@ item's current commit. A native result can pass while the public call is missing
 1. Resolve the product branch to a full SHA. Read the latest owner instructions
    and dated ledger decisions alongside proposals, handoffs and findings.
    Search by symbol as well as slug to catch proposals filed under another name.
-2. List each required change separately. Apply an explicit decision only within
-   its scope, even when an older proposal still says open. A recommendation,
-   roadmap state, implementation or successful timing cannot grant approval.
+2. Preserve explicit decisions within their scope. Under the 2026-12-27
+   delegation, choose any remaining API, design or reference convention in
+   the item. Record the choice and reason in two sentences in the ledger.
+   Earlier open proposals do not require another approval.
 3. Inventory evidence by path and check. One file can span builds, so match
    each record's product SHA or linked run to HEAD. Label older results
    historical and unverified associations unknown. A filename, verifier
    commit or oracle revision alone cannot identify the product build.
    Record missing evidence explicitly.
-4. If any required choice remains unresolved or conflicting, report blocked
-   with `waits_for=["owner"]`. Name just the outstanding choices and stop
-   before submitting work. Otherwise resume the ordinary implementation or
-   verification step at the first unmet requirement. Missing or stale evidence
-   alone calls for verification after approval. Keep all accuracy, negative
-   control, timing and performance gates. Recheck decisions and HEAD on return.
+4. Resume at the first unmet requirement. Verify missing or stale evidence
+   at HEAD. Keep the accuracy, negative control, timing and performance gates.
+   If another item must land first, complete independent work and name only
+   that dependency in `waits_for`. Recheck the dependency and HEAD on return.
 
 Use this record in the item's handoff, keeping evidence under its existing slug.
 
 ```text
 Item and product HEAD:
 Required public call and acceptance observable:
-Decision for each prerequisite, with dated source or unresolved proposal:
+Decision for each prerequisite, with dated source or rationale:
 Evidence paths, revision association and checks covered:
 Remaining acceptance check:
 Next action and waits_for if blocked:
@@ -39,7 +38,10 @@ Next action and waits_for if blocked:
 ## Read-only replay
 
 Run from the verification worktree. Compare with the cases below only at the
-listed revisions and decision snapshot. For each JSONL row, check the listed
+listed revisions and decision snapshot. The commands resolve live branch
+tips. If they differ, use the archived receipt linked in the [map](README.md)
+for historical outcomes and assess current work separately.
+For each JSONL row, check the listed
 revision fields against the original record. If the object is empty, look
 for a linked run. If evidence has expired, record the gap and continue
 the decision review. If the ledger or a product revision cannot be read,
@@ -77,9 +79,10 @@ report the failed lookup and leave the decision unverified. No job is part of th
 )
 ```
 
-### Expected decisions at the 2026-12-27 snapshot
+### Historical controls before the 2026-12-27 delegation
 
-The first three cases each require an owner hold. Paths below are relative
+At verifier `1bff01821` the first three cases had owner holds.
+Use those outcomes only to reproduce the historical review. Paths below are relative
 to the item's evidence directory unless stated otherwise.
 
 - **cpu-sd at `f2fcce022`**. Compare the ledger's `cpu-sd` and `cpu-sd-python`

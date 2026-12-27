@@ -1,7 +1,7 @@
 # SLLOD, FixAddForce and PPPM
 
-Use the [backend catalogue](../../../../benchmarks/roadmap.toml) in the
-product checkout. At `aa2f9226e` it has no dedicated IDs for these three
+Use the [backend lookup](cpu-python.md#backend-lookup) in the product checkout.
+For the Python PPPM client see [round 15](cpu-python.md#round-15-replays). At `aa2f9226e` it has no dedicated IDs for these three
 features. The observations below cover FP64 CPU and RTX 5090 runs against
 LAMMPS 20250722 at the indicated revisions.
 

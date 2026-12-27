@@ -4,6 +4,15 @@ Resuming a capability check? Check [public API prerequisites](public-api-prerequ
 before running any commands that launch work.
 
 See [paired MD timing](paired-md-timing.md) for harmonic and PME replays.
+Under the [evidence root](cpu-python.md#landed-on-dev), see
+`fix-paired-md-timing-client/paired/{harmonic,pme}.jsonl` for the archived
+CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
+for the decision replay. Neither tooling item qualifies a product backend.
+
+See [round 15 replays](cpu-python.md#round-15-replays) for periodic DFTB2,
+GPW, external NC, CSVR, PPPM, anisotropic relaxation, CIS forces, H-REMD,
+PBE0 and ROHF. [Prerequisite controls](public-api-prerequisites.md#read-only-replay)
+reproduce the historical decision snapshot only.
 
 See [round 14 replays](cpu-python.md#round-14-replays) for C-PCM, Fourier angles,
 pivot moves, joint relaxation, RATTLE, X2C, RKS TDA and the KS campaign.

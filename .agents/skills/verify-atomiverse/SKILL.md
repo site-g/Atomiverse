@@ -15,8 +15,8 @@ The older job commands in linked replay notes are historical only.
 
 Before any build, oracle run, timing or job submission, check the
 [public API prerequisites](features/public-api-prerequisites.md) against the
-current product branch and latest owner decisions. Record the handoff even
-when a required decision stops the replay. Launch below is only a wheel smoke check.
+current product branch and latest owner decisions. Apply the 2026-12-27 delegation to open choices.
+Only a missing item dependency warrants a handoff. Launch below is only a wheel smoke check.
 
 ## Verifying the prerequisite procedure itself
 
@@ -46,7 +46,7 @@ CTEST_J=64 "$R/.tack/deps/build.sh" "$PWD" \
 Report the verification SHA, build command, job ID, exit status and affected
 test count separately from the handoff decisions. A skill-only change can
 reach zero CTest files. Confirm the target built before reporting CPU success.
-Keep the product holds in force.
+Historical holds in the replay do not apply to current work.
 
 ## Launch
 
