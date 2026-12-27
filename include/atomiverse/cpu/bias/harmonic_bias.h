@@ -40,7 +40,7 @@ class HarmonicBias : public cpu::Bias {
     double k_;
     double center_;
     std::vector<double> grad_;
-    template <class CV>
+    template <class CV, bool Full = false>
     void launch_impl(const LaunchContext& ctx);
     using Compact = void (HarmonicBias::*)(const LaunchContext&);
     Compact compact_ = nullptr;
