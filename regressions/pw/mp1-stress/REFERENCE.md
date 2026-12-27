@@ -80,6 +80,11 @@ second backend. Add `--cuda-logs DIR` with the same filenames in a
 separate directory, excluding only the CPU `.mpi` control. Run `fd` on both
 backends for the two control decks. Each uses the same strain stencil and
 shell checks, with its own backend solving all twelve strained cells.
+The CPU log must also contain `PUBLIC_FD`, the six stress components from
+`cpu::pw::pw_stress_fd` using the solver's reported SCF energies. The checker
+compares these directly to both QE and the combined CPU stress with the
+original 2e-3 eV/Å³ bound. Only the additional extended-precision contraction
+is used for the componentwise stress comparison between backends.
 The required `STRAIN_RY` row in each FD log lists the twelve converged
 free energies in Ry, positive then negative strain for each Voigt lane.
 The checker compares each energy independently at the same relative limit

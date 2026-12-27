@@ -172,6 +172,13 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     if (mode == "shells")
         return;
     if (mode == "fd") {
+#ifndef COMPARE_CUDA
+        const auto public_stress = cpu::pw::pw_stress_fd(frame, method, strain);
+        std::cout << std::setprecision(17) << "PUBLIC_FD";
+        for (double value : public_stress)
+            std::cout << ' ' << value;
+        std::cout << '\n';
+#endif
         std::array<double, 12> energies{};
         stress = cpu::pw::internal::pw_stress_fd_impl(
             frame, strain,

@@ -613,10 +613,6 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         constexpr double ry = cpu::pw::qe_units::rydberg_to_hartree;
         if (ts)
             ts->publish(result_);
-        if (final.converged)
-            cpu::pw::internal::log_free_energy(
-                final.band, final.hartree, final.rho_vxc, final.xc,
-                prob.ions.ew_total, final.entropy_energy);
         result_.iterations = final.iterations;
         result_.energy_ha = final.energy;
         result_.energy = final.energy / ry;

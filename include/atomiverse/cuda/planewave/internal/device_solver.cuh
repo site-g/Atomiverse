@@ -68,7 +68,6 @@ __device__ inline void atomic_extremum(double* target, double value) {
 struct FermiState {
     static constexpr int unconverged_stress = -4;
     double mu, charge, magnetization, band, entropy_energy;
-    double hartree, rho_vxc, xc; // Final energy contractions [Ha].
     double energy, previous, residual, band_threshold;
     int iterations, failure;
     bool converged, anchored, spin_trial;

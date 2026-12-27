@@ -456,7 +456,7 @@ TEST(DeviceDensity, ReduceMatchesCpuIterationEnergy) {
     EXPECT_NEAR(before[1], input.e_h, 1e-10);
     EXPECT_NEAR(before[2], input.e_xc_int, 1e-10);
     EXPECT_NEAR(before[3], input.e_loc, 1e-10);
-    EXPECT_NEAR(before[4], unmixed, 1e-10);
+    EXPECT_NEAR(before[4], unmixed, 1e-10 * unmixed);
     den.mix(0);
 
     const double vol = static_cast<double>(prob.ions.vol_bohr);

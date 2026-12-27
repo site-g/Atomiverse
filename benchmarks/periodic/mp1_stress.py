@@ -11,8 +11,14 @@ from pathlib import Path
 DECKS = Path(__file__).resolve().parents[2] / "regressions/pw/mp1-stress"
 
 
-def read_measurement(path, mode, nat):
+def read_measurement(path, mode, nat, *, public_fd=False):
     lines = path.read_text().splitlines()
+    if public_fd:
+        row, = (line for line in lines if line.startswith("PUBLIC_FD "))
+        stress = [float(value) for value in row.split()[1:]]
+        if len(stress) != 6 or not all(map(math.isfinite, stress)):
+            raise ValueError(f"Incomplete or nonfinite public FD stress: {path}")
+        return [0., 0., 0., *stress]
     row, = (line for line in lines if line.startswith("MP1 "))
     values = [float(value) for value in row.split()[1:]]
     expected = 9 if mode in ("stress", "fd") else 9 + 3 * nat
@@ -91,7 +97,8 @@ def main():
         for backend, directory, mode in requests:
             result = {"case": name, "backend": backend, "mode": mode}
             try:
-                values = read_measurement(directory / f"{name}.{mode}", mode, nat)
+                path = directory / f"{name}.{mode}"
+                values = read_measurement(path, mode, nat)
                 if backend == "cuda" and "serial" not in references:
                     raise ValueError("Missing combined CPU reference")
                 for source, reference in references.items():
@@ -108,6 +115,12 @@ def main():
                     raise ValueError(f"Missing CPU {mode} reference")
                 result["ok"] = all(result[key]["ok"] for key in references) and (
                     backend == "cpu" or result["cpu_twin"]["ok"])
+                if mode == "fd" and backend == "cpu":
+                    public = read_measurement(path, mode, nat, public_fd=True)
+                    for source, reference in references.items():
+                        check = compare(public, mode, *reference)
+                        result[f"public_fd_{source}"] = check
+                        result["ok"] &= check["ok"]
                 if mode != "fd":
                     result.update(entropy_energy_ry=values[1], magnetization=values[2])
                 if mode == "combined":

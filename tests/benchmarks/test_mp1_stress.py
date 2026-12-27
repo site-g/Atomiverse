@@ -83,3 +83,16 @@ def test_compare_fd_checks_both_energies_even_if_their_difference_is_unchanged()
     values[-2:] = energies[-2:]
     values[8] = 1e-15
     assert not mp1_stress.compare(values, *args, twin=True)["ok"]
+
+
+def test_public_fd_stress_is_independent_of_contracted_stress(tmp_path):
+    log = tmp_path / "sample.fd"
+    contracted = "MP1 " + "0 " * 9 + "\nSTRAIN_RY " + "1 " * 12
+    log.write_text(contracted)
+    with pytest.raises(ValueError):
+        mp1_stress.read_measurement(log, "fd", 2, public_fd=True)
+    log.write_text(contracted + "\nPUBLIC_FD 0 0 0 0 0 0.003")
+    reference = ("fd", None, [0.] * 6, [])
+    assert mp1_stress.compare(mp1_stress.read_measurement(log, "fd", 2), *reference)["ok"]
+    public = mp1_stress.read_measurement(log, "fd", 2, public_fd=True)
+    assert not mp1_stress.compare(public, *reference)["ok"]

@@ -706,10 +706,6 @@ PWResult& PW::run(const cpu::Frame& frame) {
                 trial_only =
                     can_predict && !converged && iter_log + 2 < max_iter;
                 publish_metrics(terms.total, residual, iter_log);
-                if (loop_converged_)
-                    internal::log_free_energy(e_band, terms.e_h, terms.e_xc_int,
-                                              ws.E_xc, prob.ions.ew_total,
-                                              e_ent_ha);
                 result_.magnetization = static_cast<double>(n_up - n_dn);
                 result_.n_elec_occ = static_cast<double>(n_occ);
                 result_.e_fermi =
@@ -868,11 +864,6 @@ PWResult& PW::run(const cpu::Frame& frame) {
                 band_tol.tighten(residual);
                 predictor.advance(iter_log, residual, band_tol.at_target());
                 bands.publish(result_, terms.total);
-                if (loop_converged_)
-                    internal::log_free_energy(
-                        bands.band_energy_ha(), terms.e_h, terms.e_xc_int,
-                        ws.E_xc, prob.ions.ew_total,
-                        result_.e_entropy * qe_units::rydberg_to_hartree);
                 publish_metrics(result_.energy_ha, residual, iter_log);
 
                 internal::log_iteration_energy(terms, ws, prob.ions.ew_total,
