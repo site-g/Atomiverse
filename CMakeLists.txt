@@ -457,6 +457,7 @@ if(ATV_BUILD_MD)
         src/cpu/dynamics/fix_oscillating_efield.cpp
         src/cpu/dynamics/fix_wall_lj1043.cpp
         src/cpu/dynamics/fix_wall_lj.cpp
+        src/cpu/dynamics/fix_wall_morse.cpp
         src/cpu/dynamics/berendsen.cpp
         src/cpu/dynamics/fix_csvr.cpp
         src/cpu/dynamics/fix_rattle.cpp
@@ -464,6 +465,8 @@ if(ATV_BUILD_MD)
         src/cpu/dynamics/fix_settle.cpp
         src/cpu/dynamics/virtual_sites.cpp
         src/cpu/dynamics/const_pot_bo.cpp
+        src/cpu/dynamics/const_pot_bo_2d.cpp
+        src/cpu/electrodes/gaussian_ewald_2d.cpp
         src/cpu/dynamics/const_pot_cg.cpp
         src/cpu/dynamics/qeq.cpp
         src/cpu/dynamics/const_pot_maze.cpp
@@ -632,6 +635,7 @@ if(ATV_BUILD_POTENTIALS)
             src/cpu/potentials/class2/pair_lj_class2_coul_long.cpp
             src/potentials/class2/lj_class2_table.cpp)
     endif()
+    list(APPEND ATOMIVERSE_SRCS src/potentials/mie_cut.cpp)
     list(APPEND ATOMIVERSE_SRCS ${CPU_POTENTIALS_SRCS})
 endif()
 
@@ -722,8 +726,9 @@ if(ATV_BUILD_GPU)
             src/cuda/record/pressure_series.cu
             src/cuda/dynamics/barostat.cu
         )
-        # The CUDA `*.mrec` recorder appends through cpu::MrecWriter, so
-        # it follows the same IO gate.
+    endif()
+    # Both MD and Minimize can record through cpu::MrecWriter.
+    if(ATV_BUILD_MD OR ATV_BUILD_MINIMIZER)
         if(ATV_BUILD_IO)
             list(APPEND ATOMIVERSE_SRCS src/cuda/record/mrec_recorder.cu)
         endif()

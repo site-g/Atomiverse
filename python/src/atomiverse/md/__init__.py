@@ -32,6 +32,11 @@ from atomiverse._dispatch import (
 )
 from atomiverse._units import resolve as _resolve_units
 from atomiverse._units import set_units as set_units, units_style as units_style
+from atomiverse.md import (
+    barostat as barostat,
+    integrator as integrator,
+    thermostat as thermostat,
+)
 
 # ---------------------------------------------------------------------------
 # Phase name → C++ enum (escape hatch for on(phase).add)
@@ -621,7 +626,8 @@ class MD:
         the first half-kick. Omit ``type_id`` to project all owned atoms or
         supply a positive value to select atoms by their current ``type_id``.
 
-        Register one ``FixWallLJ93`` or ``FixWallLJ126`` per plane. MD keeps
+        Register one ``FixWallLJ93``, ``FixWallLJ126`` or ``FixWallMorse``
+        per plane. MD keeps
         each face alive, applies it before the first kick and after each
         force evaluation, and updates its signed ``last_reaction`` in run
         force units. Run without the MPI launcher.
@@ -713,7 +719,7 @@ class MD:
         self._built = False
         return self
 
-    def set_thermo(self, every: int) -> MD:
+    def set_thermo(self, every: int, *, keywords: list[str] | None = None) -> MD:
         """Set thermo print cadence (``Driver::set_thermo(N)``).
 
         Both backends: CPU ``cpu::md::MD::set_thermo``, CUDA
@@ -727,8 +733,17 @@ class MD:
         ``run(frame, 1000)`` at ``every=100`` prints steps 0, 100, …, 1000.
         ``every=0`` prints the first and last step of each run only
         (LAMMPS ``thermo 0``).
+
+        On CUDA use ``keywords=["step", "pe", "press"]`` to request the
+        pressure virial on printed steps. Omit keywords or pass an empty
+        list for the default columns on either device.
         """
-        self._cpp.set_thermo(int(every))
+        if keywords:
+            if self.device != "cuda":
+                raise ValueError("custom thermo keywords require local CUDA MD")
+            self._cpp.set_thermo(int(every), keywords)
+        else:
+            self._cpp.set_thermo(int(every))
         self._built = False
         return self
 
@@ -916,6 +931,7 @@ _MD_EVALUATORS = (
     _cpp.FixViscous,
     _cpp.FixWallLJ126,
     _cpp.FixWallLJ93,
+    _cpp.FixWallMorse,
     _cpp.PairCoulSoft,
     _cpp.PairLJSoft,
     _cpp.PairMieCut,
