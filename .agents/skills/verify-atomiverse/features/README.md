@@ -9,6 +9,10 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 22 replays](cpu-python.md#round-22-replays) for NEVPT2, frozen-core MP2,
+PBE0, ROKS, EA-ADC(2), KS Hessians, steepest descent, CUDA CG and D-field.
+Wall reflection is tracked there as a handoff.
+
 See [round 21 replays](cpu-python.md#round-21-replays) for LJ-PME, GFN2 forces,
 B2PLYP, RHF multipoles, RT-TDHF, OBC, Langevin ramps and DFTB3 DampXH.
 

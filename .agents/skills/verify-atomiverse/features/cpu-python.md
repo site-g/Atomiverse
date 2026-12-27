@@ -199,8 +199,8 @@ start at the slug directory above, outside `final/`.
   DFTB+ 26.1 mio-1-1 decks and spin channels from `pin_td_dftb.py` into
   `public.py` for `DFTB2.td_casida`. See `verify-63d67b96.jsonl`.
 - **ks-hessian-python** uses `dft.rks.hessian` and `dft.uks.hessian`.
-  For `RKS.hessian(frame)` and `UKS.hessian(frame)`, use the PySCF 2.15.1
-  environment in `verifyf5.command` and run `python -m benchmarks.compare.ks_hessian --system water`
+  See [round 22](#round-22-replays) for the landed replay. The original run used the PySCF 2.15.1
+  environment in `verifyf5.command` to run `python -m benchmarks.compare.ks_hessian --system water`
   and again with `--system o2_triplet`. See `verifyf5.jsonl`.
 
 ## Round 12 replays
@@ -395,3 +395,30 @@ product root with the staged environment above. Use the copied tests for pytest.
 | `multiscale.gb-obc1`, `multiscale.gb-obc2` | In `regressions/multiscale/gb_obc2`, run `python compare.py ./evaluate_python.py --model obc1 --device cuda` with the staged interpreter first on PATH. This also runs CPU. Repeat with `GB_PERMUTE=1` and run `python repeated_evaluate.py --model obc1 --device cuda`. Substitute `obc2` for OBC-II. The client routes diagnostics to stderr. | OpenMM 8.6.1.dev-b399af4 and FP64 CPU parity in `cuda-gb-obc1/verify-8b0f12ab3.jsonl`. |
 | `md.langevin` | Add `-DCMAKE_PROJECT_Atomiverse_INCLUDE="$PWD/benchmarks/compare/langevin/clients.cmake"` at configure time. Build `ramp_cpu` and `ramp_cuda` in their respective builds. Run `python benchmarks/compare/langevin/ramp.py "$B/ramp_cpu"` with B set to the CPU build. In the GPU job use the CUDA build and `"$B/ramp_cuda" --device cuda`. | LAMMPS 20250722, 96 targets including continuation and outer rRESPA on both devices in `langevin-verlet-ramp-clock/independent-29a8f94a0.jsonl`. |
 | `dftb3-dampxh` | CPU `regressions/semiempirical/dftb3/dampxh.py` calls `forces(frame)` on `DFTB3(DftbSkSet.threeob)` with `hubbard_du_ha = k3obHubbardDerivsHa`. Check energy, gross charges and signed forces for all five decks. | DFTB+ 26.1 in `dampxh-finish/verify-cc073ba5.jsonl` and `dampxh-finish/verify-0da68a9a.jsonl`. |
+
+## Round 22 replays
+
+Use the [backend lookup](#backend-lookup) for both CPU and CUDA at the product
+revision. The evidence column identifies the paths exercised here. Read files
+relative to the [evidence root](#landed-on-dev) without `final/`. Run clients
+from the product root. Include that root on PYTHONPATH for scripts importing
+`benchmarks`. Use PySCF 2.15.1 for the molecular comparisons.
+
+| Catalogue ID | Public path and replay | Evidence |
+| --- | --- | --- |
+| `post-hf.nevpt2.energy` | Run `regressions/scf/multireference/nevpt2.py`. Read `NEVPT2(rhf).run(frame, ncas, nelecas).e_nevpt2`. Frame keeps the reference energy. | CPU, two pins including zero PT2 for full-space H₂. See `nevpt2-python/verify-0d26860b0.jsonl`. |
+| `post-hf.rmp2.energy` | Select `rmp2.631gs.frozen.energy` in `benchmarks/scf/bench_rmp2.py` for `MP2` and `CudaMP2` with `frozen=11` on eleven waters. Compare both spin contributions and the all-electron control separately. | CPU and CUDA accuracy passed. CUDA missed the speed gate. See `frozen-core-mp2-proof/verify-47fe89cd5.jsonl`. |
+| `dft.rks.energy` | Use `row("RKS", "PBE0", "energy", ["water_chain16"], basis="def2-SVP")` in `benchmarks/scf/dft.py`. Check convergence before comparing energies. | CPU, 14 iterations on 48 atoms. See `pbe0-chain16-convergence/verify-1c5a8bd.jsonl`. |
+| `dft.roks.energy`, `dft.roks.gradient` | Follow `docs/tutorial/methods/scf-roks.md`. After a failed `run(frame)` or `forces(frame)`, `spin_contamination()` must raise RuntimeError even after a previous success. | CPU, O₂ and the solvated benchmark. See `roks-python-finish/headcheck.stdout` and `roks-python-finish/headtime.stdout`. |
+| `excited-states.ea-adc2` | Run `regressions/scf/adc/ea_adc2.py` for `ADC(rhf).ea_adc2(n)` after RHF convergence. Check signed `energy_ev` and `spec_factor`. Expect separate failures with `--control sign` and `--control strength`. | CPU, 19 roots across five cases. See `ea-adc-python/verify-3fb24fbd.jsonl`. |
+| `dft.rks.hessian`, `dft.uks.hessian` | Run `python -B -m benchmarks.compare.ks_hessian` without a system filter for all four cases. Check `RKS.hessian(frame)` and `UKS.hessian(frame)` against displaced PySCF gradients and check exact symmetry. | CPU, water, triplet O₂, ethane and ethyl. See `ks-hessian-python-finish/results.jsonl` and `ks-hessian-python-finish/verify.command`. |
+| `optimization.steepest-descent` | Run `regressions/minimizer/sd/replay.py`. Use local CPU Minimize with `SteepestDescent(alpha, device="cpu", max_step=cap)` and scalar int32 `atoms.fixed` on one rank. The native row does not establish CUDA cap support. | CPU Python, 13 OpenMM states and two anchor minima. See `cpu-sd/verify-0ade83aff-independent.jsonl`. |
+| `optimization.fr-cg-python` | For the [CPU CG replay](#landed-on-dev), append `--device cuda` to `regressions/minimizer/fr-cg/replay.py` to exercise both local drivers. Check the stationary case stops at iteration two with a budget of 2⁴⁰. | CPU and CUDA, ten OpenMM states. See `cuda-fr-cg-python/verify-ad8986674.jsonl`. |
+| `electrodes.dfield-vacuum`, `electrodes.dfield-feedback` | Run `regressions/md/electric-fields/check_dfield.py cuda` for both devices. Register `FixDfield` via `MD.set_evaluator`. Use unwrapped positions for crossings and match displacement-based neighbor rebuilds before timing. | CPU and CUDA, closed-form field pins. See `cuda-dfield/verify-11513a77.jsonl`. |
+
+**Handoff.** On `autodev/wall-reflect`, run `regressions/md/wall-reflect/replay.py`
+with `FixWallReflect` registered via `MD.set_observer`. Keep the reflecting axis
+open. Compare positions and velocities by tag. The 25 CPU snapshots matched
+LAMMPS 20250722 at `8171ffaab` in `wall-reflect/independent-8171.jsonl`.
+See `wall-reflect/recheck-6b6f6f0a3.jsonl` for the later Box documentation
+correction. Neither record establishes a dev landing or CUDA coverage.
