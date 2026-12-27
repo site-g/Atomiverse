@@ -9,6 +9,10 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 25 replays](cpu-python.md#round-25-replays) for Mie, MK and CHELPG,
+AM1 dynamics, bidirectional work, classical polarization, RHF polarizability
+and level shifting.
+
 See [round 24 replays](cpu-python.md#round-24-replays) for mechanical QM/MM,
 SETTLE, CC2, the IPEA Hessian and RHF DIIS. See [full CI](#closed-shell-full-ci-fci-python)
 for paired Python verification.

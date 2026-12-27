@@ -507,3 +507,59 @@ here start at `atomiverse-capability/` and include the actual directory name.
   `rhf.diis_start_cycle` independently before Python runs. Use spherical
   def2-SVP on both sides. CUDA exposes read-only controls. See
   `hf-diis/recheck06/grid.jsonl` for PySCF trajectories and occupied spaces.
+
+## Round 25 replays
+
+Use the [backend lookup](#backend-lookup) with each ID for current product
+state. The captures below identify the Python paths verified on the merged feature branches.
+Evidence paths start at `atomiverse-capability/`. Run scripts from the product
+root and pytest from the copied `python/` directory.
+
+### CPU and CUDA
+
+- **bar** · `sampling.bar.work`. Use `atomiverse.sampling.bidirectional_work`
+  with two real-unit Evaluate endpoints and two fixed-topology sample streams.
+  Consume the iterator as in `benchmarks/sampling/bench_bar_work.py`. Check
+  signed reduced work in both directions, including unequal sample counts
+  and a skew cell. The observable is endpoint work. Estimate free energy
+  separately. See `bar/eff22e12d/independent/verify.jsonl` for 386 OpenMM
+  records and FP64 parity.
+- **hf-polar** · `hf.polarizability`. Run `python -B -m pytest tests/test_rhf_polarizability.py`
+  with HF enabled. Call `polarizability(frame)` on RHF and CudaRHF. Use
+  `benchmarks/scf/bench_polarizability.py` for the six PySCF finite-field
+  comparisons. Keep the tight convergence setting for the water chains.
+  See `hf-polar/verify-d2dabd6bd.jsonl`. This replay does not establish
+  formal roadmap qualification.
+
+### CPU Python only
+
+- **mie-cut** · `forcefield.mie-cut`. Run
+  `python -B benchmarks/compare/mie-cut/replay.py` for all 14 LAMMPS
+  20250722 cases through both `Evaluate.run(frame)` and `MD.run(frame, 0)`.
+  Import `MieCut` from `atomiverse.potentials.pair`. See
+  `mie-cut/independent-4dd642c7c.jsonl` and the positive-depth overlap
+  check in `mie-cut/recheck-4dd642c7c.jsonl`.
+- **mk-python** · `mk`, `chelpg`. Run
+  `python -B regressions/scf/properties/h2o_esp.py`. Call
+  `scf.MKCharges().fit(rhf, frame)` and `scf.ChelpgCharges().fit(rhf, frame)`
+  after convergence, preserving geometry, species and atom order.
+  The CUDA entries cover native fits. See `mk-python/verify-429c0bb0.jsonl`
+  for the PySCF 2.15.1 water comparison.
+- **am1-bomd** · `semiempirical.am1-bomd`. Attach `AM1` with
+  `MD.set_evaluator`. Run
+  `python -B regressions/semiempirical/am1/python_bomd.py --reference tools/tb_oracle/inputs/mopac/live-23.2.5/am1-bomd.jsonl`.
+  Omitting the reference skips the trajectory comparison. Use OpenMOPAC 23.2.5 for
+  the native Hamiltonian and keep the SQM overlap comparison separate.
+  See `am1-bomd/verify-1304a75e4.jsonl` for both 10 fs trajectories.
+- **classical-polarization-python** · `electrodes.classical-polarization-python`.
+  Run `python -B regressions/md/classical-polarization/replay.py`.
+  Retain the observer passed to local `MD.set_observer`. Read its
+  `dipole` and `polarization` after each step on the same orthorhombic
+  Frame so image crossings contribute. See
+  `classical-polarization-python/verify-f115cec2.jsonl` for analytic checks.
+- **hf-level-shift** · `hf.level_shift`. Run
+  `python -B -m pytest tests/test_hf_bindings.py -k rhf_level_shift`. Set
+  `RHF.level_shift` in Ha before `run(frame)`. With a core guess,
+  iteration two measures the first shifted update. Check converged
+  physical energies separately. CUDA exposes a read-only property.
+  See `hf-level-shift/8689acd2.jsonl` for PySCF verification.
