@@ -690,6 +690,23 @@ class TestRKS:
 
 @pytest.mark.skipif(not _HAS_HF, reason="extension built without ATV_BUILD_HF")
 class TestUKS:
+    def test_grid_result_lifetime(self):
+        method = UKS("STO-3G", 1, 0, charge=1)
+        frame = _make_frame([1, 1], [1.008, 1.008], [(0, 0, 0), (0, 0, 0.9)])
+        method.grid = "MatchPySCF"
+        for _ in range(2):
+            for read in (method.grid_electrons, method.grid_electrons_alpha,
+                         method.grid_electrons_beta, method.grid_xc_energy):
+                with pytest.raises(RuntimeError, match="converged result"):
+                    read()
+            method.run(frame)
+            assert method.grid_electrons_alpha() == method.grid_electrons()
+            assert method.grid_electrons_alpha() == pytest.approx(1.0, abs=1e-8)
+            assert method.grid_electrons_beta() == 0.0
+            assert method.grid_xc_energy() < 0.0
+            with pytest.raises(RuntimeError, match="molpy.Frame"):
+                method.run(object())
+
     def test_optb88_molecular_selector(self) -> None:
         method = UKS(basis="STO-3G", xc="OptB88VdW", n_alpha=9, n_beta=7)
         assert method.grid == "SG0"

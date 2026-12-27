@@ -1,7 +1,33 @@
 # scf/uks
 
-One case; every section below is run by `atv_regressions --case scf/uks` and keeps its own oracle record.
+## LSDA/STO-3G energy and spin populations
 
+[PySCF 2.15.1 output](lsda_2.15.1.jsonl) records Cartesian coordinates
+in Å, occupations, SCF settings, convergence and the printed observables.
+Run from the repository root with PySCF 2.15.1 and benchmark dependencies.
+Keep the resolved settings and discard machine-specific provenance.
+
+```sh
+OMP_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8 python -m tools.pyscf_oracle.pin_uks_lsda | jq -c '.metadata |= {resolved_settings}'
+```
+
+The `uks.lsda.sto3g.energy` row uses Slater exchange and VWN5 correlation
+with level-3 Treutler–Ahlrichs radial grids, NWChem pruning, Treutler radii
+and original Becke partitioning. Density pruning is disabled. MINAO starts
+both solves, with no damping, eight DIIS vectors from cycle one, at most
+200 cycles, energy threshold 1e-12 Ha and gradient threshold 1e-8.
+
+PySCF `dft/uks.py` supplies the total energy via `UKS.kernel`. On the
+accepted `make_rdm1()` densities, `dft/numint.py::nr_uks` integrates
+each spin density and the XC energy density. The native standalone solve
+reuses the physical Fock build with the accepted spin matrices and one
+Coulomb matrix for their sum. Compare each spin count and their sum within
+1e-8 electrons, and both energies within 1e-8 Ha absolute.
+
+| System | Cycles | Total (Ha) | Alpha | Beta | XC (Ha) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| H₂⁺ doublet, 0.90 Å | 2 | −0.5560357534057532 | 1.000000000804572 | 0 | −0.3040660722957246 |
+| O₂ triplet, 1.2075 Å | 6 | −147.19380592228305 | 8.999998824674654 | 6.999999207166892 | −16.05384717581575 |
 
 ## Reference — O₂ UKS-LSDA/STO-3G nuclear Hessian
 

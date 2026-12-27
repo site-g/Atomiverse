@@ -49,6 +49,14 @@ def test_dft_declarations_require_live_oracle_and_full_force_vectors():
         assert item.checks[0].atol == 1e-8
         cuda = next(p for p in item.participants if p.backend == "cuda")
         assert cuda.available == (item.id == "rks.lsda.sto3g.energy")
+        if item.id == "uks.lsda.sto3g.energy":
+            assert {c.observable: c.atol for c in item.checks} == {
+                "energy_hartree": 1e-8,
+                "grid_electrons_alpha": 1e-8,
+                "grid_electrons_beta": 1e-8,
+                "grid_electrons": 1e-8,
+                "grid_xc_hartree": 1e-8,
+            }
         if item.id == "rks.lsda.sto3g.energy":
             assert {c.observable: c.atol for c in item.checks} == {
                 "energy_hartree": 1e-8,

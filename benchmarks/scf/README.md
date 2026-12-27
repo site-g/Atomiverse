@@ -267,6 +267,11 @@ The water row `rks.lsda.sto3g.energy` also compares `grid_electrons` and
 `grid_xc_hartree` with PySCF at the converged density. Absolute tolerances
 are 1e-8 electrons and 1e-8 Ha respectively.
 
+The `uks.lsda.sto3g.energy` row applies the same checks to doublet H₂⁺
+and triplet O₂. It also compares `grid_electrons_alpha` and
+`grid_electrons_beta` separately with PySCF `nr_uks` within 1e-8 electrons.
+See the [UKS inputs and pins](../../regressions/scf/uks/REFERENCE.md).
+
 The rows name their XC ingredients explicitly: LSDA uses VWN5; B3LYP uses
 VWN-RPA; PBE0 includes 25% exact exchange. Standard CAM-B3LYP uses libxc
 functional 433 on the reference side, including short-range ITYH-B88 and

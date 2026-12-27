@@ -11,12 +11,48 @@ The public method is `cpu::scf::UKS{basis, n_alpha, n_beta, xc}` (members
 `cpu::scf::Hessian<cpu::scf::UKS>{uks}.run(frame, &guess)`
 (`cpu/scf/response.h`).
 
-The case has one section, the CPU nuclear Hessian of triplet O₂ below.
-For linear-response excitations see [scf-tddft.md](scf-tddft.md). The case needs
-`-DATV_BUILD_HF=ON -DATV_BUILD_REGRESSIONS=ON` (CPU build environment
-`buildenv-gcc/2026.03-mpich`, see the repository build notes).
+For linear-response excitations see [scf-tddft.md](scf-tddft.md).
 
-Case: `ctest -R '^scf/uks$'` — sources and oracle record in [`regressions/scf/uks/`](../../../regressions/scf/uks/). One section of the case per `##` heading below: `atv_regressions --case scf/uks --section <name>`.
+## Check the integrated spin populations
+
+For triplet oxygen, compare the integrated populations to nine alpha and
+seven beta electrons. Finite quadrature causes small deviations from the
+integer occupations. Select the level-3 grid explicitly to reproduce the
+[PySCF comparison](../../../regressions/scf/uks/REFERENCE.md). UKS defaults
+to SG0.
+
+```python
+import molpy
+import numpy as np
+from atomiverse.scf import UKS
+
+frame = molpy.Frame()
+frame.meta["units_style"] = "electronic"
+frame.box = molpy.Box.cube(40.0)
+atoms = molpy.Block()
+xyz = np.array([[0., 0., 0.], [0., 0., 1.2075]])  # Å
+for axis, name in enumerate("xyz"):
+    atoms.insert(name, xyz[:, axis].copy())
+atoms.insert("atomic_number", np.array([8, 8], dtype=np.uint32))
+frame["atoms"] = atoms
+method = UKS("STO-3G", 9, 7, "LSDA", tol=1e-12, max_iter=200)
+method.grid = "MatchPySCF"
+method.init_guess = "minao"
+method.damping = 0.0
+method.diis_space = 8
+method.diis_start_cycle = 1
+method.conv_tol_grad = 1e-8
+method.run(frame)
+print(method.grid_electrons_alpha(), method.grid_electrons_beta())
+print(method.grid_electrons())  # sum, in electrons
+print(method.grid_xc_energy(), method.energy())  # semilocal XC and total, Ha
+```
+
+These methods require a completed, converged solve. They read the last
+physical grid evaluation. For a standalone LSDA energy calculation in
+vacuum the solver evaluates that grid on the accepted density, so the XC
+energy and spin integrals refer to the same density as the total energy.
+An empty spin channel integrates to zero.
 
 ## Vertical excitation with frozen IMOM
 

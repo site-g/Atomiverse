@@ -540,6 +540,32 @@ void bind_ks_grid(nb::class_<MethodHandle<Method>, ATV::cpu::DriverNode>& cls) {
         "Atom-centered XC quadrature for subsequent run()/forces() calls: "
         "SG0, SG1 or MatchPySCF (PySCF level 3, NWChem pruning and "
         "Treutler radial/partition policy). Native defaults are preserved.");
+    if constexpr (std::is_same_v<Method, ATV::cpu::scf::RKS>
+                  || std::is_same_v<Method, ATV::cpu::scf::UKS>) {
+        const auto bind_result = [&](const char* name, auto read,
+                                     const char* doc) {
+            cls.def(
+                name,
+                [read](const Handle& self) {
+                    if (!self.completed)
+                        throw std::runtime_error(
+                            "KS grid requires a converged result");
+                    return (self.method.*read)();
+                },
+                doc);
+        };
+        bind_result("grid_electrons", &Method::grid_electrons,
+                    "Electron count on the last physical XC grid [electrons].");
+        bind_result("grid_xc_energy", &Method::grid_xc_energy,
+                    "Integrated semilocal XC energy [Hartree].");
+        if constexpr (std::is_same_v<Method, ATV::cpu::scf::UKS>) {
+            bind_result(
+                "grid_electrons_alpha", &Method::grid_electrons_alpha,
+                "Alpha count on the last physical XC grid [electrons].");
+            bind_result("grid_electrons_beta", &Method::grid_electrons_beta,
+                        "Beta count on the last physical XC grid [electrons].");
+        }
+    }
 }
 
 template <XCScope Scope, typename Method>
@@ -1899,18 +1925,6 @@ void bind_scf(nb::module_& m) {
             "Exchange-correlation functional name fixed at construction "
             "(read-only).");
     rks.def(
-           "grid_electrons",
-           [](const MethodHandle<RKS>& self) {
-               return self.method.grid_electrons();
-           },
-           "Electron count on the last physical XC grid [electrons].")
-        .def(
-            "grid_xc_energy",
-            [](const MethodHandle<RKS>& self) {
-                return self.method.grid_xc_energy();
-            },
-            "Integrated semilocal XC energy [Hartree].");
-    rks.def(
         "b2plyp",
         [](MethodHandle<RKS>& self, nb::object frame) {
             if (self.method.xc != ATV::cpu::xc::XCType::B2PLYP)
@@ -2011,34 +2025,6 @@ void bind_scf(nb::module_& m) {
         "PW92 selects LDA_C_PW correlation alone without exchange. "
         "WB97M excludes VV10 and dispersion corrections.");
     bind_open_shell_ks<XCScope::CpuMolecular>(uks);
-    uks.def(
-        "grid_electrons",
-        [](const MethodHandle<UKS>& self) {
-            return self.method.grid_electrons();
-        },
-        "Total electron count [electrons] on the last physical XC grid after "
-        "convergence.");
-    uks.def(
-        "grid_electrons_alpha",
-        [](const MethodHandle<UKS>& self) {
-            return self.method.grid_electrons_alpha();
-        },
-        "Alpha electron count [electrons] on the last physical XC grid after "
-        "convergence.");
-    uks.def(
-        "grid_electrons_beta",
-        [](const MethodHandle<UKS>& self) {
-            return self.method.grid_electrons_beta();
-        },
-        "Beta electron count [electrons] on the last physical XC grid after "
-        "convergence.");
-    uks.def(
-        "grid_xc_energy",
-        [](const MethodHandle<UKS>& self) {
-            return self.method.grid_xc_energy();
-        },
-        "Semilocal XC energy [Hartree] on the last physical XC grid after "
-        "convergence.");
     uks.def(
         "delta_scf",
         [](MethodHandle<UKS>& self, nb::object frame, int from, int to) {

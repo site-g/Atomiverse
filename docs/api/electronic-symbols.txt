@@ -80,6 +80,10 @@
 ::: ATV::cpu::scf::UHF
 ::: ATV::cpu::scf::UHF::initial_density
 ::: ATV::cpu::scf::UKS
+::: ATV::cpu::scf::UKS::grid_electrons
+::: ATV::cpu::scf::UKS::grid_electrons_alpha
+::: ATV::cpu::scf::UKS::grid_electrons_beta
+::: ATV::cpu::scf::UKS::grid_xc_energy
 ::: ATV::cpu::scf::WithSolvent
 ::: ATV::cpu::scf::XDM
 ::: ATV::cpu::semiempirical::AM1
