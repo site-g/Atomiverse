@@ -41,7 +41,12 @@ def replay(name, pin, sqm, device="cpu"):
     )
     frame = frame_for(pin)
     method = av.AM1(max_iter=1, **options)
-    with np.testing.assert_raises_regex(RuntimeError, "did not converge"):
+    failure = (
+        "exhausted its iteration budget"
+        if device == "cuda" and alpha == beta
+        else "did not converge"
+    )
+    with np.testing.assert_raises_regex(RuntimeError, failure):
         method.forces(frame)
     assert not method.has_density()
     method.max_iter = 1000
@@ -85,7 +90,10 @@ def replay(name, pin, sqm, device="cpu"):
     near(warm, cold, 1e-5)
     print(
         json.dumps(
-            dict(case=name, device=device, sqm=sqm is not None, charge=q, alpha=alpha, beta=beta)
+            dict(
+                case=name, device=device, sqm=sqm is not None,
+                charge=q, alpha=alpha, beta=beta,
+            )
         )
     )
     return samples
@@ -104,3 +112,16 @@ if __name__ == "__main__":
         replay(name, native[name], None, args.device)
         if args.device == "cpu" and alpha == beta:
             replay(name, native[name], amber[name])
+
+    if args.device == "cuda":
+        pin = native["tetramethylammonium"]
+        method = av.AM1(charge=1, device="cuda")
+        parent = av.Evaluate(device="cuda", units="metal").set_evaluator(method)
+        with np.testing.assert_raises_regex(ValueError, "requires standalone"):
+            parent.run(frame_for(pin))
+        larger = dict(
+            elements=pin["elements"] + ["C"],
+            coordinates_angstrom=pin["coordinates_angstrom"] + [[7, 1, 0]],
+        )
+        with np.testing.assert_raises_regex(ValueError, "at most 32 orbitals"):
+            av.AM1(charge=1, device="cuda").run(frame_for(larger))

@@ -129,7 +129,7 @@ struct NddoWorkspace {
     NddoWorkspace& operator=(const NddoWorkspace&) = delete;
 
     void ensure(const cuda::Frame& frame, cudaStream_t stream,
-                bool trial_evaluation = false);
+                bool trial_evaluation = false, bool standalone = false);
     void prepare(const cuda::Frame& frame, cudaStream_t stream, int cap);
     void diagonalize(cudaStream_t stream);
     void form_spin_projectors(cudaStream_t stream);
@@ -280,7 +280,8 @@ struct NddoWorkspace {
     // UHF doubles F/C/next and keeps total, alpha, beta together in
     // each current, accepted and pending density allocation.
     double* matrices = nullptr;
-    double* pair_tiles = nullptr; // UHF only, stored in matrices.
+    double* pair_tiles =
+        nullptr; // UHF and standalone ions, stored in matrices.
     double *h = nullptr, *f = nullptr, *c = nullptr, *p = nullptr;
     double *next = nullptr, *accepted_p = nullptr, *eigenvalues = nullptr;
     double *pending_p = nullptr, *force_p = nullptr;

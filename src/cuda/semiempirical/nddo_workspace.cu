@@ -584,7 +584,7 @@ void NddoWorkspace::release(bool keep_observers) noexcept {
 }
 
 void NddoWorkspace::ensure(const cuda::Frame& frame, cudaStream_t stream,
-                           bool trial_evaluation) {
+                           bool trial_evaluation, bool standalone) {
     if (cuda::kPrecisionMode != cuda::PrecisionMode::Double)
         throw std::invalid_argument("CUDA NDDO requires FP64 Frame storage");
     const int count = frame.n_atoms();
@@ -672,6 +672,10 @@ void NddoWorkspace::ensure(const cuda::Frame& frame, cudaStream_t stream,
             "CUDA NDDO multiplicity requires more electrons",
             "CUDA NDDO multiplicity is inconsistent with electron parity",
             "CUDA NDDO multiplicity exceeds the molecule's AO capacity");
+        const bool ion = standalone && charge != 0;
+        if (ion && nao > kMaxUhfOrbitals)
+            throw std::invalid_argument(
+                "CUDA AM1 ions support at most 32 orbitals");
         if (unpaired && nao > kMaxUhfOrbitals)
             throw std::invalid_argument(
                 "CUDA AM1 UHF supports at most 32 orbitals");
@@ -687,7 +691,7 @@ void NddoWorkspace::ensure(const cuda::Frame& frame, cudaStream_t stream,
             const auto plane = nn * (unpaired ? 2 : 1),
                        history = nn * (unpaired ? 3 : 1);
             const std::size_t tiles =
-                unpaired ? 100 * n_atoms * (n_atoms - 1) / 2 : 0;
+                (unpaired || ion) ? 100 * n_atoms * (n_atoms - 1) / 2 : 0;
             // The solver and purification never overlap. Reuse the solver
             // spectrum buffer for the seed and all subsequent spin traces.
             const std::size_t spectrum =
@@ -705,7 +709,7 @@ void NddoWorkspace::ensure(const cuda::Frame& frame, cudaStream_t stream,
             accepted_p = p + history;
             pending_p = accepted_p + history;
             pair_tiles = tiles ? pending_p + history : nullptr;
-            force_p = unpaired ? nullptr : pending_p + history;
+            force_p = unpaired ? nullptr : pending_p + history + tiles;
             eigenvalues = pending_p + history + tiles + (unpaired ? 0 : nn);
             charges = eigenvalues + spectrum;
             forces = charges + n_atoms;

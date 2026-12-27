@@ -943,3 +943,7 @@ zeros), and Mulliken charges within 1e-8 e. Both use density tolerance
 molecular charge from the valence count and distributes the initial charge
 shift uniformly over the AO diagonal on device. The occupied subspaces
 then determine the density and analytic forces exactly as for neutral AM1.
+For each geometry the CUDA path stores the 10 × 10 two-center integral
+tile for each distinct atom pair once. Both restricted SCF and the force
+response reuse these density-independent values, as the spin solver already
+does. This uses 100 doubles per pair up to the standalone ion orbital limit.

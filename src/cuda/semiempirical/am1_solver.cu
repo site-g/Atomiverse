@@ -203,10 +203,8 @@ void AM1::standalone_(const cpu::Frame& frame) {
     ctx.exec.forces_requested = false;
     ctx.exec.stress_requested = false;
     workspace_->ensure(this->backend_->frame(),
-                       static_cast<cudaStream_t>(ctx.stream));
-    if (charge != 0 && workspace_->n > internal::NddoWorkspace::kMaxUhfOrbitals)
-        throw std::invalid_argument(
-            "CUDA AM1 ions support at most 32 orbitals");
+                       static_cast<cudaStream_t>(ctx.stream),
+                       /*trial_evaluation=*/false, /*standalone=*/true);
     this->build_borrowed_(ctx, this->backend_->frame());
 #ifndef ATV_GPU_HIP
     if (multiplicity == 1)

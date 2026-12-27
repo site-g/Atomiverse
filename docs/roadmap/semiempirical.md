@@ -29,7 +29,7 @@ implementation, not complete AmberTools SQM feature or input-file compatibility.
 | PM6 / PM7 | ○ | ○ | No public method or validated parameter/gradient path |
 | OM3 | ○ | ○ | **Blocked** — no OpenMOPAC primary surface |
 | Nuclear forces (CHNO molecules) | ✓ | ✓ | `semiempirical/am1`, `semiempirical/mndo`, `semiempirical/pm3`: all four methods' distorted H₂O, tilted CO and NH₃ full vectors against executed OpenMOPAC 23.2.5 |
-| Standalone AM1 molecular ions | ✓ | ○ | Standalone CPU AM1 energy, Mulliken charges and analytic forces for three singlets through 32 AOs and two doublets against OpenMOPAC 23.2.5. Singlets also match SQM 19 with sqm=True. [evidence](../../regressions/semiempirical/am1) |
+| Standalone AM1 molecular ions | ✓ | ◐ | Standalone CPU AM1 energy, Mulliken charges and analytic forces for three singlets through 32 AOs and two doublets against OpenMOPAC 23.2.5. Singlets also match SQM 19 with sqm=True. [evidence](../../regressions/semiempirical/am1) CUDA standalone FP64 CHNO ions through 32 AOs use native AM1. Mounted CUDA methods remain neutral. |
 | Analytic integral-derivative forces | ✓ | ✓ | `semiempirical/am1`: analytic pair derivatives with independent CHNO force pins; broader s/p elements have derivative consistency tests only |
 | Evaluate composition | ✓ | ✓ | Standalone/mounted E/q/F agreement, additive contributions and failure/retry; CUDA restricted to the molecular CHNO envelope |
 | Short BOMD / steepest-descent composition | ✓ | ✓ | `semiempirical/am1`: both methods pass initial-force preparation, CUDA 2+2 versus 4 steps and CPU/CUDA four-step agreement at 0.01 fs; three SD steps lower energy, without a minimization-convergence claim |
