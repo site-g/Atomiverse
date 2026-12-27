@@ -465,3 +465,45 @@ Use `benchmarks/scf/bench_mp2_hessian.py` and the adapters in
 The adapter converts it to Ha/Bohr² before comparison. Check the input
 coordinates remain unchanged. See `mp2-hessian/records-2222.jsonl` for
 the four water pins and the 24-atom chain.
+
+## Round 24 replays
+
+Read each ID through the [backend lookup](#backend-lookup) on the product
+branch. The five captures below cover CPU Python. For CUDA and CPU Python
+FCI see [full CI](README.md#closed-shell-full-ci-fci-python). Evidence paths
+here start at `atomiverse-capability/` and include the actual directory name.
+
+- **qmmm-mechanical-finish** · `multiscale.qmmm-mechanical`.
+  Run `regressions/multiscale/qmmm/compare_mechanical.py` and
+  `compare_lattice.py` beside it with OpenMM available. Set the unsigned
+  `qm` column, attach RHF with `coupling.set_engine(rhf)` on
+  `QmmmMechanical(coeffs, cutoff)` and call
+  `Evaluate(units="metal").set_evaluator(coupling).run(frame)`.
+  Check the vacuum QM energy and subtract vacuum forces for the OpenMM
+  cross term. See `qmmm-mechanical/recheck-b522de380.jsonl` for the PySCF
+  and OpenMM checks, including link projection.
+- **settle-python-finish** · `md.settle-python`.
+  Run `regressions/md/constraints/settle_python.py`. Register
+  `md.FixSettle(dt, OH, hh)` with `MD.set_observer` before running MD.
+  Check stored velocities as well as bond lengths and free translation.
+  See `settle-python-finish/verify-20aecca93.jsonl` for 16 LAMMPS 20250722
+  snapshots. The native CUDA solver does not establish Python coverage.
+- **cc2-python** · `post-hf.cc2.energy`.
+  Run pytest on the staged `tests/test_hf_bindings.py -k cc2`.
+  Exercise `scf.CC2(rhf, diis=enabled, tol=1e-12).run(frame)` with both
+  settings. Compare RHF, correlation and total energies in Ha against
+  PySCF RCCSD with CC2 enabled. Frame energy is the correlated total in eV.
+  See `cc2-python/vf686-pins.jsonl` and `cc2-python/vf686-state.jsonl`.
+- **ipea-hessian-python** · `semiempirical.ipea`.
+  Run `regressions/semiempirical/ipea-xtb/hessian.py`. Attach `IPEA()` with
+  `Hessian.set_evaluator` and read `result.hessian` and `result.frequencies`
+  after `run(equilibrium)`. Check all 225 methane entries in eV/Å² and nine
+  projected modes in cm⁻¹ against xtb 6.8.0. See
+  `ipea-hessian-python/verify-head.jsonl`.
+- **hf-diis** · `hf.diis`. Link `regressions/scf/rhf/rhf_diis.cpp`
+  against the HF build. With pipefail enabled run
+  `./rhf_diis | python -B regressions/scf/rhf/check_diis.py`.
+  The checker needs native records on stdin and sets `rhf.diis_space` and
+  `rhf.diis_start_cycle` independently before Python runs. Use spherical
+  def2-SVP on both sides. CUDA exposes read-only controls. See
+  `hf-diis/recheck06/grid.jsonl` for PySCF trajectories and occupied spaces.

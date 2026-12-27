@@ -9,6 +9,10 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 24 replays](cpu-python.md#round-24-replays) for mechanical QM/MM,
+SETTLE, CC2, the IPEA Hessian and RHF DIIS. See [full CI](#closed-shell-full-ci-fci-python)
+for paired Python verification.
+
 See [round 22 replays](cpu-python.md#round-22-replays) for NEVPT2, frozen-core MP2,
 PBE0, ROKS, EA-ADC(2), KS Hessians, steepest descent, CUDA CG and D-field.
 Wall reflection is tracked there as a handoff.
@@ -117,43 +121,28 @@ Python evidence.
 
 ## Closed-shell full CI (fci-python)
 
-Use the product checkout containing merge `e890499e6`. Read CPU and CUDA
-states and row coverage under `post-hf.fci.energy` using the
-[backend lookup](cpu-python.md#backend-lookup) on dev. The
-verification checkout predates the Python row.
+Read both backends in `post-hf.fci.energy` via the
+[backend lookup](cpu-python.md#backend-lookup). Use the product checkout
+for `regressions/scf/multireference/REFERENCE.md` under “Replay the Python row”.
+The older “Replay the CPU Python row” heading no longer exists.
 
-- CPU Python uses `from atomiverse import scf` and
-  `result = scf.FCI(scf.RHF("STO-3G", tol=1e-12)).run(frame)`.
-  Read `result.e_fci` and `result.e_corr` in Ha. Frame energy remains RHF
-  in eV. The [four-system replay](../../../../regressions/scf/multireference/REFERENCE.md#closed-shell-full-ci)
-  compares He, H₂, water and its dication with PySCF 2.15.1. The confirmed
-  replay at `962f31d7e` had a maximum error of 1.56e-13 Ha.
-  See the successful retry in `fci-python/final/962f31d7.jsonl` under
-  the capability evidence root.
-- CUDA evidence is the [native replay](../../../../regressions/scf/multireference/REFERENCE.md#cuda-full-space-replay)
-  in `fci-sto3g.cpp`. The CPU Python row provides no CUDA Python evidence.
+- CPU uses `scf.FCI(scf.RHF("STO-3G", tol=1e-12)).run(frame)`.
+- CUDA accepts both `scf.CudaFCI(cuda_rhf)` and `scf.FCI(cuda_rhf)` with
+  `cuda_rhf = scf.CudaRHF("STO-3G", tol=1e-12)`. Call `.run(frame)` on each.
+  Run `python -B -m pytest -k fci` on the staged `tests/test_hf_bindings.py`
+  with HF and CUDA enabled to exercise both constructors.
+- Read `e_fci` and `e_corr` in Ha. Frame energy remains RHF in eV.
+  CudaRHF uses a native orbital residual threshold of 1e-6. CPU and PySCF
+  use 1e-8. Keep this difference visible when reporting timings.
 
-In a testbox job from the product root, set `T` to the item's scratch
-directory. Stage the Python package at `$T/check/src` with the matching
-`_atomiverse` extension built with HF and Python enabled. Run the archived
-`fci.sto3g.energy` adapters directly. Unrelated plane-wave catalogue
-validation blocked the global CLI during verification. PySCF needs the
-oracle shared libraries as well as its Python modules.
-
-```bash
-set -euo pipefail
-R=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-O=$R/.tack/oracles/electronic
-P=/opt/atv-venv/bin/python
-export PYTHONPATH="$T/check/src:$R/.tack/deps/python:$PWD:$O/lib/python3.12/site-packages"
-export LD_LIBRARY_PATH="$O/lib:$R/.tack/deps/rust/lib:${LD_LIBRARY_PATH:-}"
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-"$P" -B -c 'import atomiverse, pyscf; print(atomiverse.__file__, pyscf.__version__)'
-replay=$(sed -n '/^Replay the CPU Python row/,/^```$/p' regressions/scf/multireference/REFERENCE.md |
-  sed '1,/^```python$/d;$d')
-test -n "$replay"
-"$P" -B - <<< "$replay"
-```
+Split the archived example across machines. Use the single row from
+`benchmarks.scf.bench_fci.SPEC` and the adapters in `benchmarks/scf/hf.py`.
+On testbox run `pyscf_adapter` for `pyscf.cpu` and `atv_adapter` for `atv.cpu`.
+On the GPU run `atv_adapter` for `atv.cpu` and `atv.cuda`. Join observables by
+system ID for He, H₂, water and its dication. Apply the archived checks for
+all three energies, including exact zero correlation for He. See
+`cuda-fci-python/verify-6c1ec26d.jsonl` under the [evidence root](cpu-python.md#landed-on-dev)
+for both backends and PySCF 2.15.1.
 
 ## Python lint (lint-python)
 
