@@ -367,6 +367,8 @@ class DeviceBandSolver {
                                    const double* occupations, double volume);
 
   private:
+    void orthogonalize_panel(cufftDoubleComplex* panel, int retained,
+                             const double* residual);
     void initialize_panel(int rounds, double tolerance,
                           const cufftDoubleComplex* guesses,
                           const FermiState* scf = nullptr,
@@ -419,6 +421,9 @@ class DeviceBandSolver {
     cufftHandle panel_plan_ = 0;
     unsigned char* d_fft_work_ = nullptr;
     int* d_destinations_ = nullptr;
+    int* d_ranks_ = nullptr;
+    size_t scan_bytes_ = 0;
+    unsigned char* d_scan_ = nullptr;
     cublasHandle_t blas_ = nullptr;
     /// Second handle pinned to CUBLAS_POINTER_MODE_DEVICE for the residual
     /// norms. A separate handle avoids

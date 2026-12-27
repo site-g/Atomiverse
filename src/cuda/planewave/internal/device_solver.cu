@@ -4,7 +4,7 @@
 /// Shares the CPU independent seed pool and preconditioner. Restricted
 /// smeared SCF also retains per-k Ritz vectors and tightens the residual
 /// target as the density settles. The per-G hot loops run as CUDA kernels;
-/// subspace algebra runs as cuBLAS ZGEMM/ZGEMV on column-major matrices whose
+/// subspace algebra runs as cuBLAS ZGEMM on column-major matrices whose
 /// column j is subspace vector j. A padded Hermitian cuSOLVER problem
 /// keeps the active rank on device throughout graph execution.
 
@@ -16,7 +16,7 @@
 #include "atomiverse/cpu/planewave/internal/pw_subspace.h"
 #include "atomiverse/cpu/planewave/internal/xc_builder.h"
 #include "atomiverse/cuda/device/allocation.cuh"
-#include "atomiverse/cuda/device/compat/cub/block/block_reduce.cuh"
+#include "atomiverse/cuda/device/compat/cub/cub.cuh"
 #include "atomiverse/cuda/device/error.cuh"
 #include "atomiverse/cuda/device/launch.cuh"
 #include "atomiverse/cuda/planewave/internal/device_density.cuh"
@@ -138,13 +138,14 @@ __global__ void k_normalize(cufftDoubleComplex* delta, const double* norm,
 }
 
 struct DavidsonState {
-    int active, previous, destination, failure, remaining;
+    int active, previous, failure, remaining;
     bool frozen;
     // Per-solve residual threshold [Ha] and the warm-start guess block
     // (columns seeds..seeds+guesses) until the first capacity restart.
     double tolerance;
     int seeds, guesses;
-    bool predicting = false, poor = false;
+    bool predicting = false;
+    int poor = 0;
     int expanding = 0;
     double bound = 0;
 };
@@ -430,8 +431,7 @@ __global__ void initialize(DavidsonState* state, int initial, int rounds,
             scf->iterations
                 ? scf->band_threshold
                 : fmax(tolerance, cpu::pw::internal::BandTolerance::kInitialHa);
-    *state = {initial, initial,   -1,    0,      rounds,
-              false,   tolerance, seeds, guesses};
+    *state = {initial, initial, 0, rounds, false, tolerance, seeds, guesses};
 }
 
 // Restricted, non-accepting SCF sweeps may start from only the previous
@@ -591,40 +591,48 @@ __global__ void commit_ritz(const DavidsonState* state, int ng, int bands,
         committed[index] = trial[index];
 }
 
-__global__ void accept_direction(const double* residual, int bands,
-                                 const double* projected, DavidsonState* state,
-                                 int capacity) {
-    state->destination = -1;
-    if (state->failure || state->frozen || state->active == capacity)
-        return;
-    if (!isfinite(residual[0]) || !isfinite(residual[bands])
-        || !isfinite(*projected)) {
-        state->failure = -3;
-        return;
+// Rejected directions stay zero throughout projection, so the panel can
+// be ranked once and appended without reading its width on the host.
+__global__ void normalize_direction(DavidsonState* state, cuDoubleComplex* x,
+                                    int ng, const double* length,
+                                    const double* residual, int bands,
+                                    int* accepted) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const bool finite =
+        isfinite(*length) && isfinite(residual[0]) && isfinite(residual[bands]);
+    const bool keep = finite && !state->frozen && residual[0] > state->tolerance
+                      && residual[bands] > 0 && *length >= kSeedCutoff;
+    if (!i) {
+        if (!finite && !state->frozen)
+            atomicCAS(&state->failure, 0, -3);
+        if (state->predicting && residual[0] > .01)
+            atomicExch(&state->poor, 1);
+        *accepted = keep;
     }
-    if (state->predicting && residual[0] > .01)
-        state->poor = true;
-    // As on the CPU, only the normalized, twice-projected norm decides
-    // independence; the raw preconditioned size only has to be nonzero.
-    if (residual[0] > state->tolerance && residual[bands] > 0
-        && *projected >= 1e-12)
-        state->destination = state->active++;
+    if (i < ng) {
+        const double scale = keep ? 1. / *length : 0.;
+        x[i] = keep ? cuDoubleComplex{x[i].x * scale, x[i].y * scale}
+                    : cuDoubleComplex{};
+    }
 }
 
-__global__ void append_direction(const DavidsonState* state, int ng,
-                                 const cuDoubleComplex* delta,
-                                 cuDoubleComplex* trial, int* destination,
-                                 cuDoubleComplex* basis) {
+__global__ void append_directions(const DavidsonState* state, int ng,
+                                  int capacity, const int* ranks,
+                                  cuDoubleComplex* panel, int* destinations,
+                                  cuDoubleComplex* basis) {
+    const int b = blockIdx.y;
     const int index = blockIdx.x * blockDim.x + threadIdx.x;
+    const int destination = state->active + ranks[b];
+    const bool keep =
+        ranks[b + 1] != ranks[b] && destination < capacity && !state->failure;
     if (!index)
-        *destination = state->destination;
-    if (index < ng)
-        trial[index] =
-            state->destination >= 0 ? delta[index] : cuDoubleComplex{};
-    if (index < ng && state->destination >= 0) {
-        const auto offset =
-            static_cast<size_t>(state->destination) * ng + index;
-        basis[offset] = delta[index];
+        destinations[b] = keep ? destination : -1;
+    if (index < ng) {
+        auto& x = panel[size_t(b) * ng + index];
+        if (keep)
+            basis[size_t(destination) * ng + index] = x;
+        else
+            x = {};
     }
 }
 
@@ -638,7 +646,10 @@ __global__ void append_images(int ng, const int* destinations,
             images[size_t(blockIdx.y) * ng + index];
 }
 
-__global__ void finish_round(DavidsonState* state, int bands) {
+__global__ void finish_round(DavidsonState* state, int bands, int capacity,
+                             const int* ranks) {
+    if (!state->failure)
+        state->active = min(capacity, state->active + ranks[bands]);
     state->bound = 0;
     state->expanding = 0;
     state->predicting = false;
@@ -849,6 +860,12 @@ DeviceBandSolver::DeviceBandSolver(int fft_nx, int fft_ny, int fft_nz,
                          "Davidson workspace");
         d_grid_ = device_alloc<cufftDoubleComplex>(size_t(nr_) * n_bands_);
         d_destinations_ = device_alloc<int>(n_bands_);
+        d_ranks_ = device_alloc<int>(n_bands_ + 1);
+        ATV_CUDA_CHECK(cudaMemsetAsync(d_ranks_, 0, sizeof(int), stream_));
+        ATV_CUDA_CHECK(cub::DeviceScan::InclusiveSum(nullptr, scan_bytes_,
+                                                     d_ranks_ + 1, d_ranks_ + 1,
+                                                     n_bands_, stream_));
+        d_scan_ = device_alloc<unsigned char>(scan_bytes_);
         d_nrm_ = device_alloc<double>(1 + 3 * n_bands_);
         d_state_ = device_alloc<unsigned char>(sizeof(DavidsonState));
         d_spectrum_ = device_alloc<double>(n_bands_);
@@ -942,6 +959,8 @@ void DeviceBandSolver::release() noexcept {
         cufftDestroy(panel_plan_);
     device_free(d_fft_work_);
     device_free(d_destinations_);
+    device_free(d_ranks_);
+    device_free(d_scan_);
     if (blas_)
         cublasDestroy(blas_);
     if (blas_dev_)
@@ -1270,8 +1289,10 @@ void DeviceBandSolver::ensure_subspace_capacity(int ng, int cap) {
 
 void DeviceBandSolver::inverse_panel(const cufftDoubleComplex* psi,
                                      int columns) {
+    // The batched FFT plan always transforms its complete width.
+    const int width = columns == 1 ? 1 : n_bands_;
     ATV_CUDA_CHECK(cudaMemsetAsync(
-        d_grid_, 0, size_t(columns) * nr_ * sizeof(*d_grid_), stream_));
+        d_grid_, 0, size_t(width) * nr_ * sizeof(*d_grid_), stream_));
     k_scatter<<<dim3(n_blocks(ng_), columns), kBlock, 0, stream_>>>(
         psi, d_idx_, ng_, d_grid_, nr_);
     check_cufft(cufftExecZ2Z(columns == 1 ? fft_plan_ : panel_plan_, d_grid_,
@@ -1353,6 +1374,47 @@ void DeviceBandSolver::enqueue_solve(int max_iter, double tolerance,
             enqueue_sweep();
 }
 
+// Match pw_subspace.cpp's recursive two-pass projection. Each right
+// subpanel depends on the normalized left half, including its zero
+// columns. Only the leaf norm is scalar. Seed norms must survive restarts.
+void DeviceBandSolver::orthogonalize_panel(cufftDoubleComplex* panel,
+                                           int retained,
+                                           const double* residual) {
+    const int ng = ng_;
+    const cuDoubleComplex one{1., 0.}, zero{0., 0.}, minus_one{-1., 0.};
+    auto append = [&](auto&& self, const cuDoubleComplex* q, int rank,
+                      int first, int count) -> void {
+        auto* x = panel + size_t(first) * ng;
+        for (int pass = 0; rank && pass < 2; ++pass) {
+            check_cublas(cublasZgemm(blas_, CUBLAS_OP_C, CUBLAS_OP_N, rank,
+                                     count, ng, &one, q, ng, x, ng, &zero,
+                                     d_ovlp_, rank),
+                         "panel overlap");
+            check_cublas(cublasZgemm(blas_, CUBLAS_OP_N, CUBLAS_OP_N, ng, count,
+                                     rank, &minus_one, q, ng, d_ovlp_, rank,
+                                     &one, x, ng),
+                         "panel projection");
+        }
+        if (count > 1) {
+            const int left = count / 2;
+            self(self, nullptr, 0, first, left);
+            self(self, x, left, first + left, count - left);
+            return;
+        }
+        auto* norm = residual ? d_nrm_ : d_nrm_ + 1 + first;
+        check_cublas(cublasDznrm2(blas_dev_, ng, x, 1, norm), "panel norm");
+        if (residual)
+            normalize_direction<<<n_blocks(ng), kBlock, 0, stream_>>>(
+                reinterpret_cast<DavidsonState*>(d_state_), x, ng, norm,
+                residual + first, n_bands_, d_ranks_ + 1 + first);
+        else
+            k_normalize<<<n_blocks(ng), kBlock, 0, stream_>>>(x, norm, ng,
+                                                              kSeedCutoff);
+    };
+    append(append, d_sub_, retained, 0, n_bands_);
+    ATV_CUDA_CHECK(cudaGetLastError());
+}
+
 void DeviceBandSolver::initialize_panel(int max_iter, double tolerance,
                                         const cufftDoubleComplex* guesses,
                                         const FermiState* scf, bool adaptive) {
@@ -1387,35 +1449,15 @@ void DeviceBandSolver::initialize_panel(int max_iter, double tolerance,
         // Retain the independent pool: project each guess twice against the
         // columns before it and zero the numerically dependent ones, whose
         // projected roots exclude_dependent then lifts above the window.
-        const cuDoubleComplex c_one{1.0, 0.0}, c_zero{0.0, 0.0},
-            c_mone{-1.0, 0.0};
-        ATV_CUDA_CHECK(cudaMemcpyAsync(
-            d_sub_ + static_cast<size_t>(n_sub0_) * ng, guesses,
-            guess_count * bytes, cudaMemcpyDeviceToDevice, stream_));
-        for (int b = 0; b < guess_count; ++b) {
-            const int width = n_sub0_ + b;
-            auto* column = d_sub_ + static_cast<size_t>(width) * ng;
-            for (int pass = 0; pass < 2; ++pass) {
-                check_cublas(cublasZgemv(blas_, CUBLAS_OP_C, ng, width, &c_one,
-                                         d_sub_, ng, column, 1, &c_zero,
-                                         d_ovlp_, 1),
-                             "Zgemv guess overlap");
-                check_cublas(cublasZgemv(blas_, CUBLAS_OP_N, ng, width, &c_mone,
-                                         d_sub_, ng, d_ovlp_, 1, &c_one, column,
-                                         1),
-                             "Zgemv guess project-out");
-            }
-            check_cublas(cublasDznrm2(blas_dev_, ng, column, 1, d_nrm_ + 1 + b),
-                         "Dznrm2 guess");
-            k_normalize<<<n_blocks(ng), kBlock, 0, stream_>>>(
-                column, d_nrm_ + 1 + b, ng, kSeedCutoff);
-            ATV_CUDA_CHECK(cudaGetLastError());
-        }
+        auto* panel = d_sub_ + size_t(n_sub0_) * ng;
+        ATV_CUDA_CHECK(cudaMemcpyAsync(panel, guesses, guess_count * bytes,
+                                       cudaMemcpyDeviceToDevice, stream_));
+        orthogonalize_panel(panel, n_sub0_, nullptr);
     }
     const int initial = n_sub0_ + guess_count;
     for (int col = 0; col < initial;) {
         const auto offset = static_cast<size_t>(col) * ng;
-        const int columns = initial - col >= nb ? nb : 1;
+        const int columns = std::min(initial - col, nb);
         apply_h(d_sub_ + offset, d_hsub_ + offset, columns);
         col += columns;
     }
@@ -1850,7 +1892,7 @@ void DeviceBandSolver::enqueue_sweep() {
     const int capacity = panel_capacity(ng, n_sub0_, nb);
     const int n_sub = capacity;
     auto* state = reinterpret_cast<DavidsonState*>(d_state_);
-    const cuDoubleComplex c_one{1.0, 0.0}, c_zero{0.0, 0.0}, c_mone{-1.0, 0.0};
+    const cuDoubleComplex c_one{1.0, 0.0}, c_zero{0.0, 0.0};
     // Subspace Hamiltonian Hs = Vᴴ (HV)
     check_cublas(
         cublasZgemm(blas_, CUBLAS_OP_C, CUBLAS_OP_N, n_sub, n_sub, ng, &c_one,
@@ -1900,47 +1942,18 @@ void DeviceBandSolver::enqueue_sweep() {
     prepare_expansion<<<1, 1, 0, stream_>>>(state, ng, nb, capacity);
     k_normalize<<<dim3(n_blocks(ng), nb), kBlock, 0, stream_>>>(d_work_,
                                                                 norms + nb, ng);
-    // Twice project the full correction panel against the retained basis.
-    for (int pass = 0; pass < 2; ++pass) {
-        check_cublas(cublasZgemm(blas_, CUBLAS_OP_C, CUBLAS_OP_N, capacity, nb,
-                                 ng, &c_one, d_sub_, ng, d_work_, ng, &c_zero,
-                                 d_ovlp_, capacity),
-                     "Zgemm basis overlap");
-        check_cublas(cublasZgemm(blas_, CUBLAS_OP_N, CUBLAS_OP_N, ng, nb,
-                                 capacity, &c_mone, d_sub_, ng, d_ovlp_,
-                                 capacity, &c_one, d_work_, ng),
-                     "Zgemm basis projection");
-    }
-    // Intra-panel rank decisions depend on previously accepted directions.
-    // Rejected columns in trial are zero and contribute no projection.
-    for (int b = 0; b < nb; ++b) {
-        auto* delta = d_work_ + size_t(b) * ng;
-        for (int pass = 0; b && pass < 2; ++pass) {
-            check_cublas(cublasZgemv(blas_, CUBLAS_OP_C, ng, b, &c_one,
-                                     d_trial_, ng, delta, 1, &c_zero, d_ovlp_,
-                                     1),
-                         "Zgemv direction overlap");
-            check_cublas(cublasZgemv(blas_, CUBLAS_OP_N, ng, b, &c_mone,
-                                     d_trial_, ng, d_ovlp_, 1, &c_one, delta,
-                                     1),
-                         "Zgemv direction projection");
-        }
-        check_cublas(cublasDznrm2(blas_dev_, ng, delta, 1, d_nrm_),
-                     "Dznrm2 correction");
-        k_normalize<<<n_blocks(ng), kBlock, 0, stream_>>>(delta, d_nrm_, ng);
-        accept_direction<<<1, 1, 0, stream_>>>(norms + b, nb, d_nrm_, state,
-                                               capacity);
-        append_direction<<<n_blocks(ng), kBlock, 0, stream_>>>(
-            state, ng, delta, d_trial_ + size_t(b) * ng, d_destinations_ + b,
-            d_sub_);
-    }
-    apply_h(d_trial_, d_hdelta_, nb);
+    orthogonalize_panel(d_work_, capacity, norms);
+    ATV_CUDA_CHECK(cub::DeviceScan::InclusiveSum(
+        d_scan_, scan_bytes_, d_ranks_ + 1, d_ranks_ + 1, nb, stream_));
+    append_directions<<<dim3(n_blocks(ng), nb), kBlock, 0, stream_>>>(
+        state, ng, capacity, d_ranks_, d_work_, d_destinations_, d_sub_);
+    apply_h(d_work_, d_hdelta_, nb);
     append_images<<<dim3(n_blocks(ng), nb), kBlock, 0, stream_>>>(
         ng, d_destinations_, d_hdelta_, d_hsub_);
     if (d_seed_backup_ && n_sub0_ + nb < capacity)
         restore_seeds<<<n_blocks(ng * (n_sub0_ + nb)), kBlock, 0, stream_>>>(
             state, ng * (n_sub0_ + nb), d_seed_backup_, d_sub_, d_hsub_);
-    finish_round<<<1, 1, 0, stream_>>>(state, nb);
+    finish_round<<<1, 1, 0, stream_>>>(state, nb, capacity, d_ranks_);
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 

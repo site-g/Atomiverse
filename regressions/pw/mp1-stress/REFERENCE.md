@@ -157,6 +157,14 @@ cuSOLVER XsyevBatched call needs device-only workspace and reports
 status on device. It costs O(m³) with O(m²) matrix storage. Two block
 projections remove the retained basis from the corrections before
 rank testing against earlier accepted directions in the panel.
+Both warm guesses and corrections use the recursive partition from
+`pw_subspace.cpp`. Once the left half Q is normalized, two GEMM passes
+apply X ← X − Q(Q†X) to the right half. A rejected column contributes
+zero. This retains the direct norm test without squaring the condition
+number. An inclusive scan of the acceptance flags gives contiguous
+destinations for both the corrections and their Hamiltonian images.
+For b bands and G plane waves the within-panel work is O(G b²) with
+O(b) additional rank storage.
 
 For band b at point k and spin s the filling writes the weighted
 occupation from (s, k, b) to (k, s, b). Each spin charge sums these

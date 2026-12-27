@@ -589,6 +589,62 @@ static void compare_fourier_bands(int count, int extent, double amplitude,
     EXPECT_LT(result.max_normalization_error, 1e-12);
 }
 
+TEST(DeviceBandSolver, EnqueueFinalBandsDropsNearlyDependentWarmColumns) {
+    constexpr int count = 24, extent = 64, bands = 2;
+    Resources gpu;
+    host::PWKMesh mesh;
+    mesh.gv_k.resize(1);
+    mesh.kb_proj_k.resize(1);
+    mesh.atom_wfc_k.resize(1);
+    auto& g = mesh.gv_k.front();
+    g.nx = extent;
+    g.ny = g.nz = 1;
+    for (int j = 0; j < count; ++j) {
+        g.h.push_back(j);
+        g.k.push_back(0);
+        g.l.push_back(0);
+        g.g.push_back({double(j), 0, 0});
+        g.ekin.push_back(.5 * j * j);
+    }
+    dev::DeviceBandSolver solver(extent, 1, 1, bands, gpu.stream);
+    auto* potential = gpu.allocate<double>(extent);
+    std::vector<double> shift(extent, 3.);
+    ATV_CUDA_CHECK(cudaMemcpyAsync(potential, shift.data(),
+                                   extent * sizeof(double),
+                                   cudaMemcpyHostToDevice, gpu.stream));
+    solver.bind_grids(gpu.allocate<double>(extent), potential);
+    solver.build_kpoints(mesh, {}, 2 * M_PI, {});
+    solver.bind_kpoint(0);
+    dev::FinalBandDestination output{
+        count,
+        bands,
+        gpu.allocate<cuDoubleComplex>(count * bands),
+        gpu.allocate<cuDoubleComplex>(count * bands),
+        gpu.allocate<double>(2 * bands),
+        {}};
+    auto* spectrum = gpu.allocate<double>(bands);
+    auto* status = gpu.allocate<dev::FinalBandStatus>(1);
+    auto* trial = gpu.allocate<cuDoubleComplex>(count * bands);
+    // After projecting out the kinetic seeds the second trial differs
+    // from the first by less than the absolute seed rank threshold.
+    cuDoubleComplex guesses[count * bands]{};
+    guesses[count - 1].x = guesses[2 * count - 1].x = 1.;
+    guesses[2 * count - 2].y = 5e-13;
+    ATV_CUDA_CHECK(cudaMemcpyAsync(trial, guesses, sizeof(guesses),
+                                   cudaMemcpyHostToDevice, gpu.stream));
+    solver.enqueue_final_bands(output, spectrum, status, 1e-10, trial);
+    double levels[bands];
+    dev::FinalBandStatus result{};
+    ATV_CUDA_CHECK(cudaMemcpyAsync(levels, spectrum, sizeof(levels),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(&result, status, sizeof(result),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+    ASSERT_TRUE(result.complete);
+    EXPECT_NEAR(levels[0], 3., 1e-12);
+    EXPECT_NEAR(levels[1], 3.5, 1e-12);
+}
+
 TEST(DeviceBandSolver, SolveFinalBandsMatchesCpuThroughLastFourierDirection) {
     compare_fourier_bands(5, 16, 1);
 }
