@@ -66,18 +66,12 @@ void HarmonicBias::launch(const LaunchContext& ctx) {
 
 // Keep the tuple extent visible through the virial and force contractions.
 // Custom CVs and RMSD retain the dense gradient protocol.
-template <class CV, bool Full>
+template <class CV>
 void HarmonicBias::launch_impl(const LaunchContext& ctx) {
     constexpr bool dense = std::is_same_v<CV, CollectiveVariable>;
-    // Specialize the full force and virial contraction so the compiler can
-    // keep compact gradients live across both uses without request branches.
-    if constexpr (!dense && !Full) {
-        if (ctx.forces_requested && ctx.stress_requested)
-            return launch_impl<CV, true>(ctx);
-    }
     auto& f = ctx.frame;
-    const bool force = Full || ctx.forces_requested;
-    const bool stress = Full || ((!dense || rmsd_) && ctx.stress_requested);
+    const bool force = ctx.forces_requested;
+    const bool stress = (!dense || rmsd_) && ctx.stress_requested;
     const bool need_gradient = force || stress;
     Block* block = nullptr;
     internal::Tuple tuple{};
