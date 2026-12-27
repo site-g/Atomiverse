@@ -545,7 +545,8 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                                                                  n_beta}}}}
                 : std::nullopt,
             den.stream(), forces_out || force_target, stress_out != nullptr,
-            cpu::pw::internal::band_residual_target(tol));
+            cpu::pw::internal::derivative_band_target(tol, spin_polarized
+                                                               && use_smear));
 
     // Same convergence policy object the CPU backend uses (warmup = 2); the
     // device reduces ‖ρ − ρ_old‖₂ itself, so feed the norm overload.

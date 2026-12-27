@@ -35,8 +35,13 @@ void blas_check(cublasStatus_t status) {
 }
 __global__ void add_ionic(double* F, const double* ionic, int n) {
     int i = blockIdx.x * block + threadIdx.x;
-    if (i < 3 * n)
+    if (i < 3 * n) {
         F[i] += ionic[i];
+        // A rigid translation of a one-ion cell leaves its energy invariant.
+        // Preserve invalid values for the derivative certificate.
+        if (n == 1 && isfinite(F[i]))
+            F[i] = 0;
+    }
 }
 __global__ void sum_terms(dev::FrozenOperatorVirial* t) {
     int lane = threadIdx.x;

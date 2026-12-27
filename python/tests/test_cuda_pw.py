@@ -85,3 +85,36 @@ def test_cuda_pw_fixed_triplet():
         assert result.converged and result.magnetization == 2.
         values.append(np.r_[result.energy, forces.ravel(), stress])
     np.testing.assert_allclose(values[1], values[0], rtol=1e-9, atol=0)
+
+
+def test_cuda_pw_single_ion_translation():
+    from atomiverse.pw import CudaPW, GthPseudopotential, PW
+
+    frame = molpy.Frame()
+    frame.meta["units_style"] = "electronic"
+    frame.box = molpy.Box(molpy.core.Cell.matrix(
+        [[4.21, .3, .2], [0., 4., .1], [0., 0., 3.8]]
+    ))
+    atoms = molpy.Block()
+    for axis, position in zip("xyz", (1.2, 1.1, 1.)):
+        atoms.insert(axis, np.array([position]))
+    atoms.insert("atomic_number", np.ones(1, dtype=np.uint32))
+    atoms.insert("mass", np.full(1, 1.008))
+    frame["atoms"] = atoms
+    stresses = []
+    for method in (PW, CudaPW):
+        solver = method(potentials=[GthPseudopotential(1, "GTH-PBE-q1")],
+                        ecut_ry=6., k_mesh=1, xc="LSDA")
+        solver.spin_polarized = True
+        solver.multiplicity = 2
+        solver.smearing = "gaussian"
+        solver.degauss = .002
+        solver.extra_bands = 3
+        solver.fft_grid = (72, 72, 72)
+        solver.mix_beta = .35
+        solver.max_iter = 250
+        solver.tol = 1e-9
+        np.testing.assert_array_equal(solver.forces(frame), np.zeros((1, 3)))
+        stresses.append(solver.stress(frame))
+        assert solver.last_result.converged
+    np.testing.assert_allclose(stresses[1], stresses[0], rtol=1e-9, atol=0)

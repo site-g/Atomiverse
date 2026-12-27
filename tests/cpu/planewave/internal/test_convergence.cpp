@@ -11,6 +11,13 @@ TEST(Convergence, BandResidualTargetIsTenthOfScfTolerance) {
     EXPECT_EQ(band_residual_target(1e-8), AccReal(1e-8) * AccReal(0.1));
 }
 
+TEST(Convergence, DerivativeBandTargetCapsOnlySpinSmearing) {
+    using ATV::cpu::pw::internal::derivative_band_target;
+    EXPECT_EQ(derivative_band_target(1e-9, true), AccReal(1e-12));
+    EXPECT_EQ(derivative_band_target(1e-9, false), band_residual_target(1e-9));
+    EXPECT_EQ(derivative_band_target(1e-12, true), band_residual_target(1e-12));
+}
+
 TEST(Convergence, FinalBandSolveTargetIsHalfTheCertifiedResidual) {
     EXPECT_EQ(final_band_solve_target(AccReal(1e-12)),
               AccReal(1e-12) * AccReal(0.5));

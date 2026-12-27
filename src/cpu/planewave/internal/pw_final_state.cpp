@@ -88,7 +88,9 @@ extract_final_bands(PWGridView grid, const PWIons& ions, const PWKMesh& mesh,
                     const PW& method, const PWResult& reference,
                     int final_band_count,
                     std::span<const xt::xarray<Complex>> trial_k) {
-    const AccReal target = band_residual_target(method.tol);
+    const AccReal target = derivative_band_target(
+        method.tol,
+        method.spin_polarized && method.smearing != electronic::Smearing::none);
     if (!(target > 0) || !std::isfinite(target))
         throw std::invalid_argument(
             "PW final bands: positive finite tolerance required");

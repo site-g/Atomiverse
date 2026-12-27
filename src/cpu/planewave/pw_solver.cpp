@@ -1121,6 +1121,13 @@ void PW::evaluate_(const Frame& frame,
     if (stress_out && !result_.converged)
         throw std::runtime_error("PW stress: unconverged reference SCF");
     electronic_derivatives_(frame, forces_out, stress_out, analytic_state);
+    // Translating the only ion translates the entire periodic solution.
+    // Apply the acoustic sum rule only to the converged total electronic
+    // and ionic force, never to individual frozen-density terms.
+    if (forces_out && result_.converged && frame.nlocal() == 1)
+        for (auto& component : forces_out->front())
+            if (std::isfinite(component))
+                component = 0;
     if (dispersion_term_ && (forces_out || stress_out))
         internal::add_dispersion_derivatives(
             frame.box.volume(), dispersion_term_->forces_ha_bohr.front().data(),

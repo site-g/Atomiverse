@@ -33,6 +33,18 @@ inline AccReal band_residual_target(double scf_tolerance) {
     return AccReal(scf_tolerance) * kBandResidualPerScfTolerance;
 }
 
+/// @brief Residual certificate for the orbitals used in derivatives.
+/// Spin-resolved partial filling makes small shear components sensitive to
+/// orbital errors linear in the residual, even at stationary band energy.
+/// @param scf_tolerance Unmixed density tolerance.
+/// @param spin_smearing Both spin spectra share a chemical potential.
+/// @return Maximum residual [Ha], preserving stricter SCF settings.
+inline AccReal derivative_band_target(double scf_tolerance,
+                                      bool spin_smearing) {
+    const auto target = band_residual_target(scf_tolerance);
+    return spin_smearing && target > AccReal(1e-12) ? AccReal(1e-12) : target;
+}
+
 /// @brief Ratio of a final band solve's stopping residual to the residual it is
 ///        certified at (dimensionless).
 ///

@@ -364,6 +364,12 @@ single-point calculation. This example uses a silicon pair in a 6 Å box,
 a scalar norm-conserving GTH potential and first-order Methfessel–Paxton
 smearing. Use `PW` with the same arguments to run the CPU calculation.
 
+For spin-polarized smearing the final derivative solve certifies the band
+residual at 1e-12 Ha or tighter to resolve small shear stresses. In a
+one-ion periodic cell, translating the ion translates the whole lattice.
+The converged analytic force is therefore exactly zero even for an ion
+away from the origin. The stress can still be nonzero.
+
 ```python
 import molpy
 import numpy as np
