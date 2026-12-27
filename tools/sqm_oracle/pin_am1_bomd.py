@@ -12,7 +12,7 @@ import tempfile
 TEMPLATE = Path(__file__).parent / "inputs/am1-water/sqm.in"
 
 
-def single_point(sqm, deck):
+def single_point(sqm, deck, *, charges=False):
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "sqm.in").write_text(deck)
         subprocess.run(
@@ -27,12 +27,13 @@ def single_point(sqm, deck):
     _, gradients = text.split("Forces on QM atoms from SCF calculation")
     lines = re.findall(r"QMMM: Atm .*", gradients)
     forces = []
-    for index, line in zip(range(1, 4), lines, strict=True):
+    atoms = deck.split("\n /\n")[1].splitlines()
+    for index, line in zip(range(1, len(atoms) + 1), lines, strict=True):
         _, _, atom, x, y, z = line.split()
         if atom != f"{index}:":
             raise ValueError("wrong SQM atom order")
         forces.append([-float(v) / 23.061 for v in (x, y, z)])
-    return dict(
+    result = dict(
         version=version.strip(),
         deck=deck,
         deck_sha256=hashlib.sha256(deck.encode()).hexdigest(),
@@ -40,6 +41,27 @@ def single_point(sqm, deck):
         iterations=int(cycles.split()[-2]),
         energy=float(energy.split("(")[1].split()[0]),
         forces=forces,
+    )
+    if charges:
+        table = text.split("Mulliken Charge\n")[1].split("Total Mulliken Charge")[0]
+        rows = table.strip().splitlines()
+        result["charges"] = []
+        for i, (row, atom) in enumerate(zip(rows, atoms, strict=True), 1):
+            index, symbol, charge = row.split()
+            if int(index) != i or symbol != atom.split()[1]:
+                raise ValueError("wrong SQM charge order")
+            result["charges"].append(float(charge))
+        result["raw"].extend(rows)
+    return result
+
+
+def sqm_provenance(sqm):
+    (metadata,) = (sqm.parents[1] / "conda-meta").glob("ambertools-*.json")
+    package = json.loads(metadata.read_text())
+    return dict(
+        ambertools=package["version"],
+        build=package["build"],
+        binary_sha256=hashlib.sha256(sqm.read_bytes()).hexdigest(),
     )
 
 
@@ -50,13 +72,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     sqm = args.sqm.resolve(strict=True)
-    (metadata,) = (sqm.parents[1] / "conda-meta").glob("ambertools-*.json")
-    package = json.loads(metadata.read_text())
-    provenance = dict(
-        ambertools=package["version"],
-        build=package["build"],
-        binary_sha256=hashlib.sha256(sqm.read_bytes()).hexdigest(),
-    )
+    provenance = sqm_provenance(sqm)
     template = TEMPLATE.read_text().splitlines(keepends=True)
     samples = args.samples.read_text().splitlines()
     times = ((dt, i / 2) for dt in (0.1, 0.05) for i in range(21))

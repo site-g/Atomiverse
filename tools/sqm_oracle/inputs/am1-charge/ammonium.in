@@ -1,0 +1,10 @@
+ammonium AM1 singlet
+ &qmmm
+ qm_theory='AM1', qmcharge=1, maxcyc=0, verbosity=4, printcharges=1,
+ scfconv=1.d-12, tight_p_conv=1, itrmax=1000,
+ /
+7 N 0.01 -0.02 0
+1 H .60 .59 .58
+1 H -.59 -.61 .60
+1 H -.58 .60 -.61
+1 H .61 -.57 -.59

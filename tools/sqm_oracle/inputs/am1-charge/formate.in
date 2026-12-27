@@ -1,0 +1,9 @@
+formate AM1 singlet
+ &qmmm
+ qm_theory='AM1', qmcharge=-1, maxcyc=0, verbosity=4, printcharges=1,
+ scfconv=1.d-12, tight_p_conv=1, itrmax=1000,
+ /
+6 C 0.01 0.03 0
+8 O .61 1.09 .07
+8 O .62 -1.08 -.04
+1 H -1.10 .01 -.02
