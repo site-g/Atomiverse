@@ -913,7 +913,7 @@ meta-GGA, GAPW/PAW, stock VV10. rVV10 ships.
 
 | Capability | CPU | CUDA | Notes |
 | ---------- | :-: | :--: | ----- |
-| RKS / UKS | ✓ | ◐ | [scf/rks][scf-rks], [scf/uks][scf-uks]. Water LSDA/STO-3G covers total energy, grid electron count and XC energy against PySCF 2.15.1. CUDA RKS supports this energy path with H, C, N, O and F. CUDA UKS, other functionals and gradients remain open. |
+| RKS / UKS | ✓ | ◐ | [scf/rks][scf-rks], [scf/uks][scf-uks]. Water LSDA/STO-3G covers total energy, grid electron count and XC energy against PySCF 2.15.1. CUDA RKS supports this energy path with H, C, N, O and F. CUDA UKS, other functionals and gradients remain open. CPU UKS LSDA/STO-3G on H₂⁺ and triplet O₂ matches PySCF 2.15.1 for total and XC energies and both spin counts. [evidence](../../regressions/scf/uks) |
 | ROKS | ✓ | ○ | [scf/roks][scf-roks]: energy + analytic gradient Python ROKS.run, triplet O₂ LSDA energy and determinant spin against PySCF [evidence](../../regressions/scf/roks) |
 | RKS / UKS analytic gradient | ✓ | ○ | Current live matrix (campaign `2026-10-26-dft-wave2`): standard CAM and PBE-family full forces, plus the previous LSDA/PBE/PBE0 envelope; spherical def2-SVP for PBE/PBE0/CAM, including non-symmetric water and empty-spin H₂⁺. The archived external-provider pins cover scaled Slater only; other models remain open · Spherical def2-SVP PBEsol, revPBE and RPBE moving-grid forces agree with PySCF 2.15.1 on water, asymmetric water, H₂⁺ and triplet O₂. [scf/gga-family-def2svp](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/scf/gga-family-def2svp/REFERENCE.md) PBEsol also matches all 69 components for the seven-water chain with terminal OH. |
 | UKS ΔKS frozen IMOM | ✓ | ○ | [evidence](../../regressions/scf/uks/delta-ks) |

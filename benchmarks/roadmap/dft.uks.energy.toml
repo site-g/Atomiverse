@@ -1,6 +1,6 @@
 chapter = "dft.md"
 label = "UKS molecular energy"
-scope = "STO-3G plus spherical def2-SVP for PBE/PBEsol/revPBE/RPBE/PBE0/standard CAM-B3LYP; explicit GGA-family, hybrid and full moving-grid force comparisons to live PySCF. CPU WB97M uses spherical def2-TZVPPD without VV10 or dispersion. Scalar CAM evidence including vacant spins is in regressions/scf/cam-scalar-extremes/REFERENCE.md."
+scope = "LSDA/STO-3G energy, XC energy and integrated alpha, beta and total populations on H2+ and O2 against PySCF 2.15.1. STO-3G plus spherical def2-SVP for PBE/PBEsol/revPBE/RPBE/PBE0/standard CAM-B3LYP; explicit GGA-family, hybrid and full moving-grid force comparisons to live PySCF. CPU WB97M uses spherical def2-TZVPPD without VV10 or dispersion. Scalar CAM evidence including vacant spins is in regressions/scf/cam-scalar-extremes/REFERENCE.md."
 rows = [
     "uks.lsda.sto3g.energy",
     "uks.pbe.sto3g.energy",
@@ -42,4 +42,4 @@ cpu_rows = [
 cuda_rows = []
 cpu = "implemented"
 cuda = "not_implemented"
-reason = "Gaussian CUDA KS has no device method. PW/GPW evidence cannot substitute for molecular KS; measured results determine CPU acceptance."
+reason = "Gaussian CUDA UKS has no device method. PW/GPW evidence cannot substitute for molecular KS; measured results determine CPU acceptance."
