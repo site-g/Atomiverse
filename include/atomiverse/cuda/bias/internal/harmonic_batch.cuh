@@ -18,6 +18,8 @@ class HarmonicBatch final : public Potential {
     ProfileCategory profile_category() const override {
         return ProfileCategory::modify;
     }
+    // Python exposes the Frame virial after zero-step and completed MD runs.
+    EvaluationDemand demand() const override { return {false, true, 0}; }
     bool graph_capturable() const override { return true; }
     void build(const BuildContext&) override;
     void invalidate_inputs(InputChange, const BuildContext&) override;

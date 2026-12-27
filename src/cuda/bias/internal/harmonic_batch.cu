@@ -124,22 +124,46 @@ __device__ void apply(Record& rec, const int* slots, Frame::Atoms a,
 __host__ __device__ constexpr int scratch_size(int n) {
     return n == 4 ? 2098 : n == 3 ? 256 : 0;
 }
+// Keep a subgroup on one tuple kind. A single grid lets the three
+// kinds run concurrently without a launch per group or per window.
+constexpr int block_size = warp::kSubgroupSize;
+struct Group {
+    Record* records;
+    double* scratch;
+    int count, blocks;
+};
+
 template <int N>
-__global__ void restrain(Record* records, int count, const int* rows,
-                         Frame::Atoms atoms, Box box, ForceFault* fault,
-                         bool forces, acc_t* energy, acc_t* stress,
-                         double* scratch) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+__device__ void apply_group(Group group, int block, const int* rows,
+                            Frame::Atoms atoms, Box box, ForceFault* fault,
+                            bool forces, bool stress, Totals& totals) {
+    const int i = block * block_size + threadIdx.x;
+    if (i >= group.count)
+        return;
+    if constexpr (N > 2)
+        group.scratch += size_t(i) * scratch_size(N);
+    apply<N>(group.records[i], rows, atoms, box, fault, forces, stress,
+             group.scratch, totals);
+}
+
+__global__ void restrain(Group distances, Group angles, Group torsions,
+                         const int* rows, Frame::Atoms atoms, Box box,
+                         ForceFault* fault, bool forces, acc_t* energy,
+                         acc_t* stress) {
     Totals totals{};
-    if (i < count) {
-        if constexpr (N > 2)
-            scratch += size_t(i) * scratch_size(N);
-        apply<N>(records[i], rows, atoms, box, fault, forces, stress, scratch,
-                 totals);
-    }
+    const int block = blockIdx.x;
+    if (block < distances.blocks)
+        apply_group<2>(distances, block, rows, atoms, box, fault, forces,
+                       stress, totals);
+    else if (block < distances.blocks + angles.blocks)
+        apply_group<3>(angles, block - distances.blocks, rows, atoms, box,
+                       fault, forces, stress, totals);
+    else
+        apply_group<4>(torsions, block - distances.blocks - angles.blocks, rows,
+                       atoms, box, fault, forces, stress, totals);
     if (!energy && !stress)
         return;
-    using Reduce = cub::BlockReduce<Totals, kDefaultBlock>;
+    using Reduce = cub::BlockReduce<Totals, block_size>;
     __shared__ typename Reduce::TempStorage temp;
     auto sum = Reduce(temp).Reduce(totals, SumComponents<double, 7>{});
     if (!threadIdx.x) {
@@ -235,23 +259,23 @@ void HarmonicBatch::launch(const LaunchContext& ctx) {
     resolve({ctx.runtime, f});
     auto* rec = records_;
     auto* scratch = scratch_;
-    auto submit = [&]<int N>() {
-        int count = counts_[N];
-        if (!count)
-            return;
-        restrain<N><<<grid_size(count), kDefaultBlock, 0,
-                      static_cast<cudaStream_t>(ctx.runtime.stream)>>>(
-            rec, count, rows_, f.atoms, ctx.runtime.host_box, f.force_fault,
-            ctx.forces_requested,
-            ctx.energy_requested ? &f.scalars->energy : nullptr,
-            ctx.stress_requested ? f.scalars->stress : nullptr, scratch);
+    Group groups[3];
+    int blocks = 0;
+    for (int n = 2; n <= 4; ++n) {
+        const int count = counts_[n];
+        const int nb = count ? grid_size(count, block_size) : 0;
+        groups[n - 2] = {rec, scratch, count, nb};
         rec += count;
-        if constexpr (N > 2)
-            scratch += size_t(count) * scratch_size(N);
-    };
-    submit.operator()<2>();
-    submit.operator()<3>();
-    submit.operator()<4>();
+        blocks += nb;
+        if (count && n > 2)
+            scratch += size_t(count) * scratch_size(n);
+    }
+    restrain<<<blocks, block_size, 0,
+               static_cast<cudaStream_t>(ctx.runtime.stream)>>>(
+        groups[0], groups[1], groups[2], rows_, f.atoms, ctx.runtime.host_box,
+        f.force_fault, ctx.forces_requested,
+        ctx.energy_requested ? &f.scalars->energy : nullptr,
+        ctx.stress_requested ? f.scalars->stress : nullptr);
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 

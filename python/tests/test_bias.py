@@ -107,6 +107,7 @@ def test_md_retains_temporary_right_angle(tagged, device):
     gc.collect()
     driver.run(tagged, 0)
     assert tagged.meta["energy"] == pytest.approx((pi / 2) ** 2)
+    assert abs(tagged.meta["stress"][5]) == pytest.approx(pi)
 
 
 @needs("ATV_BUILD_PATH")
