@@ -6,7 +6,7 @@ revision's `benchmarks/compare/pme-proof/run.py` and checks the product SHA,
 FP64 cache, build source and imported package locations. Record the clean
 verification checkout's SHA separately.
 
-This replay cannot qualify the current `autodev/pme-proof` branch. At
+This replay cannot qualify the [landed PME implementation](cpu-python.md#round-34-replays). At
 `cefa923e44090e6bf0f7db973981774a93aed860` its PME benchmark explicitly
 enables component profiling and measures 100 steps after a five-step warm-up.
 The archived revision uses CPU profiling by default and measures five steps.

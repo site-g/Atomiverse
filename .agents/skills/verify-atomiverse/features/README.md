@@ -9,6 +9,9 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 34 replays](cpu-python.md#round-34-replays) for PME, polarized PW,
+GFN1, Morse bond counts, dilute PBE and charging work.
+
 See [round 33 replays](cpu-python.md#round-33-replays) for GPW meshes and stress,
 DFTB2 shear, Langevin ramps, Gaussian electrode charge, anisotropic cell
 relaxation and harmonic PIMD.

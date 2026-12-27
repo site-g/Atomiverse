@@ -33,7 +33,7 @@ If archived, read the member from `<slug>.tar.gz`.
 | selected-ci-python · `post-hf.selected-ci.energy` | `SelectedCI(rhf, select_cutoff=..., ci_coeff_cutoff=...).run(frame)`. Follow `scf/selected-ci/REFERENCE.md` to feed native `SCI` records from `check.cpp` to `replay.py` on stdin. | PySCF 2.15.1, 18 cases. See `confirm-f119b376.jsonl`. |
 | [widom-python](#round-27-replays) · `sampling.widom.snapshot` | `Widom.sample(frame)` in `mc/metropolis/widom_snapshot.py`. Check exact attempt counts and the wrong-diameter control. | Analytic free volume, 500,000 trials. See `confirm-7cd19a805.jsonl`. |
 | damped-coulomb-python · `forcefield.coulomb.dsf`, `forcefield.coulomb.wolf` | `PairCoulDSF` and `PairCoulWolf` through Evaluate and zero-step MD. Run `forcefield/damped-coulomb/replay.py` once per driver as in [round 19](#round-19-replays). Preserve its tag-based bond remapping after sorting. | LAMMPS 20250722, 68 cases. See `confirm.jsonl`. |
-| charging-work-python · [electrode observables](../../../../docs/roadmap/electrodes.md) | No dedicated catalogue ID at `fcff6e792`. Attach `ChargingWork(electrode_types, potential_V)` with `set_evaluator`. Run pytest `tests/test_charging_work.py` for Evaluate and MD. | MetalWalls equation (6), three energies. See `confirmed.jsonl`. |
+| charging-work-python · [electrode observables](../../../../docs/roadmap/electrodes.md) | See [round 34](#round-34-replays) for paired coverage and the current ID. Attach `ChargingWork(electrode_types, potential_V)` with `set_evaluator`. Run pytest `tests/test_charging_work.py` for Evaluate and MD. | MetalWalls equation (6), three energies. See `confirmed.jsonl`. |
 | fr-cg-python · `optimization.fr-cg-python` | Use `Minimize.set_optimizer(CG(alpha, fixed_fletcher_reeves=True))` on a fixed cell. Run `minimizer/fr-cg/replay.py`. | OpenMM and analytic directions, ten records. See `confirm.jsonl`. |
 | adc-ip-python · `excited-states.ip-adc2`, `excited-states.cvs-ip-adc2` | After `rhf.run(frame)`, use `ADC(rhf).ip_adc2(n)` or `cvs_ip_adc2(core_count, n)`. Run `scf/adc/ip_adc2.py`. The catalogue also covers native CUDA roots. | PySCF 2.15.1, six cases including 114 formaldehyde roots. See `compare.stdout` and `verify-pyscf.jsonl`. |
 | efield-force-continuation · [Oscillating E-field](../../../../docs/roadmap/molecular-dynamics.md) | No dedicated catalogue ID. Attach `FixOscillatingEfield` with local `MD.set_evaluator`. Run pytest `tests/test_md_oscillating_efield.py`. Keep the driver and charged Frame across edits. The integrator sets the timestep. | LAMMPS 20250722 via `md/electric-fields/continuation.cpp`. See `confirm.jsonl`. The older CUDA replay covers native trajectories only. |
@@ -903,3 +903,47 @@ before copying the extension into a private staging directory.
   and repeat with `--device cuda` in the GPU job. Check continuation
   and all four 4,096-seed ensembles against the analytic pins. Local
   PILE has separate CPU evidence. See `cuda-pimd/verify-6dc768230.jsonl`.
+
+## Round 34 replays
+
+Look up CPU and CUDA separately by ID in the [product catalogue](#backend-lookup).
+The evidence below covers the named calls only. Paths start at the
+[evidence root](#landed-on-dev) before the slug. Use the staged package
+above and run pytest from the copied Python tree.
+
+- **PME** · `longrange.pme`. Run
+  `python -B regressions/longrange/ewald-pme/replay.py --cuda` for CPU and
+  CUDA Evaluate and zero-step MD against LAMMPS direct Ewald. For the bulk
+  CUDA MD comparison keep `md.set_pressure_series(os.devnull, every=1, epsilon_ev=1.0, direction=0)`
+  in `benchmarks/compare/pme-proof/run.py`. Removing it yielded six zero
+  virials. See `pme-proof/verify-255221eb5/results.jsonl`.
+- **Polarized PW** · `dft.pw.periodic`. On CPU set
+  `d=regressions/pw/empty-spin` and run
+  `python -B "$d/replay.py" "$d/pins/pbe-mp-pair-mesh-0.04/pin.json"`.
+  Keep the adjacent QE input. Check magnetization as well as energy,
+  forces and stress to catch convergence to the wrong spin state.
+  See `pw-pbe-empty-seed-final-bands/frozen.jsonl` for the separate
+  frozen-band checks. CUDA requires separate verification.
+- **Thermal GFN1** · `semiempirical.gfn1.fermi`. Run
+  `python -B -m pytest tests/test_semiempirical.py -k gfn1` with the CUDA
+  extension for both devices. Pass `electronic_temperature` in kelvin.
+  From `regressions/semiempirical/gfn1-xtb` run
+  `python -B check_thermal.py /path/to/thermal_cuda /path/to/thermal_cpu`
+  in that order for the 16 xtb 6.8.0 pins. See
+  `gfn1-fermi/verify-486de0e5d-r7.jsonl`. Benchmark migration is separate.
+- **Morse bond counts** · `forcefield.bond-morse`. Run
+  `python -B regressions/forcefield/bond-morse/proof.py` for CPU Evaluate
+  and MD against LAMMPS. The C++ count boundary probe is recorded in
+  `bond-morse-count-bounds/b4dad66bd-evaluate.log` alongside
+  `b4dad66bd-cpu.jsonl`. This replay covers CPU only.
+- **Dilute PBE** · [DFT](../../../../docs/roadmap/dft.md). Run
+  `python -B -m pytest tests/test_xc.py -k evaluate_xc`. Compare CPU
+  `xc.evaluate_xc("PW86PBE", *point)[4]` and the PBE mixed derivative
+  with LibXC 7.2.2. The CUDA spin-grid API does not expose this point
+  call. See `xc-pbe-dilute-vsigma/verification.jsonl`.
+- **Charging work** · `electrodes.electrode-charge-work`. Run
+  `python -B -m pytest tests/test_charging_work.py` with the CUDA extension.
+  Match `ChargingWork(types, volts, device=device)` to the CPU or CUDA
+  Evaluate or MD driver in metal units. Check MetalWalls equation (6),
+  gauge shifts and unchanged forces. See
+  `cuda-charging-work-python/verify6adeff.jsonl`.
