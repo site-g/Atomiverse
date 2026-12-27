@@ -1088,7 +1088,7 @@ fixed-H optimizers remain internal numerical kernels. Keep
 | Martyna–Tuckerman Poisson | ✓ | ○ | [gpw/rks][gpw-rks], `gpw-water-pbe-mt` |
 | OT minimizer | ✓ | ○ | [gpw/orbital-transformation][gpw-ot]; CPU DIIS/OT now share typed Driver execution, with current scoped lifecycle/MPI checks above. CUDA OT remains unsupported |
 | Multigrid collocation | ✓ | ◐ | [gpw/rks][gpw-rks], [gpw/uks][gpw-uks]; CUDA MG energy CPU-twin slice exists |
-| Metallic smearing | ✓ | ◐ | [pw/smearing][pw-smear], [gpw/rks][gpw-rks]; CUDA PW Γ fixed/FD and qualified Γ and 2³ MP1 restricted/collinear E/F/analytic stress pass. Broader settings and CUDA GPW metallic support remain open |
+| Metallic smearing | ✓ | ◐ | [pw/smearing][pw-smear], [gpw/rks][gpw-rks]; CUDA PW Γ fixed/FD and qualified Γ and 2³ MP1 restricted/collinear E/F/analytic stress pass. Broader settings and CUDA GPW metallic support remain open for other cases. CUDA PW passes the Gaussian Γ H₃ energy, force and stress checks against QE 7.6. Python exposes standalone `CudaPW`. [evidence](../../regressions/pw/gaussian-stress) |
 | Bands / DOS post-process | ✓ | ○ | [pw/bands-dos][pw-bands], [gpw/bands-dos][gpw-bands] |
 
 ## 7. Validation gaps
