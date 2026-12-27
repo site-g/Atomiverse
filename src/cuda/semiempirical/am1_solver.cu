@@ -32,16 +32,16 @@ constexpr bool kStandaloneFp64 =
 AM1::AM1(int q, int mult, int cap, double dtol, double etol)
     : charge(q), multiplicity(mult), max_iter(cap), density_tol(dtol),
       energy_tol(etol), workspace_(std::make_unique<internal::NddoWorkspace>(
-                            ATV::semiempirical::SemiEmpiricalMethod::AM1)) {
-    if (q != 0 || mult < 1)
-        throw std::invalid_argument(
-            "CUDA AM1 requires zero charge and positive multiplicity");
+                            ATV::semiempirical::SemiEmpiricalMethod::AM1, q)) {
+    if (mult < 1)
+        throw std::invalid_argument("CUDA AM1 requires positive multiplicity");
     // Each unpaired electron needs a distinct spatial orbital.
     if (mult - 1 > internal::NddoWorkspace::kMaxUhfOrbitals)
         throw std::invalid_argument(
             "CUDA AM1 multiplicity exceeds the UHF orbital capacity");
-    if (mult > 1 && !kStandaloneFp64)
-        throw std::invalid_argument("CUDA AM1 UHF requires FP64 Frame storage");
+    if ((q != 0 || mult > 1) && !kStandaloneFp64)
+        throw std::invalid_argument(
+            "CUDA charged or unrestricted AM1 requires FP64 Frame storage");
     workspace_->unpaired = mult - 1;
     start_();
     for (int i = 0; i < 4; ++i)
@@ -204,6 +204,9 @@ void AM1::standalone_(const cpu::Frame& frame) {
     ctx.exec.stress_requested = false;
     workspace_->ensure(this->backend_->frame(),
                        static_cast<cudaStream_t>(ctx.stream));
+    if (charge != 0 && workspace_->n > internal::NddoWorkspace::kMaxUhfOrbitals)
+        throw std::invalid_argument(
+            "CUDA AM1 ions support at most 32 orbitals");
     this->build_borrowed_(ctx, this->backend_->frame());
 #ifndef ATV_GPU_HIP
     if (multiplicity == 1)
@@ -478,6 +481,9 @@ void AM1::invalidate_inputs(InputChange changes, cuda::Context& ctx,
 void AM1::build_on(cuda::Context& ctx, cuda::Frame& frame) {
     if (!workspace_)
         throw std::logic_error("Moved-from CUDA AM1");
+    if (charge != 0)
+        throw std::invalid_argument(
+            "CUDA charged AM1 requires standalone run or forces");
     if (multiplicity > 1)
         throw std::invalid_argument(
             "CUDA unrestricted AM1 requires standalone run or forces");
