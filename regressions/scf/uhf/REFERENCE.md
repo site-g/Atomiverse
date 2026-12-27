@@ -79,7 +79,15 @@ again without extrapolation or shift. This step counts against the budget
 and leaves the eight-vector history unchanged. Failure resumes ordinary
 mixing unless the budget is exhausted or either eigensolver failed.
 
-The graph captures the initial step and all startup and ring positions
+With additional components mounted through `UHF::on`, the backend admits
+each due operation in phase order outside capture. A pinned vote and a
+stream callback allow one iteration in flight so no hook runs past the
+terminal step. The device still selects the mixer in a conditional graph.
+A component stop takes precedence over convergence and retains its reason.
+The O₂ replay in `minao.cpp` checks cadence and stops both standalone
+and inside `Evaluate`.
+
+With only the built-in stages the graph captures the initial step and all startup and ring positions
 once. It selects one mixer on each pass. Batched cuBLAS LU solves the
 same bordered Pulay system with preallocated scratch. Above 32 orbitals
 the cooperative Jacobi solver diagonalizes QᵀF′Q in the previous

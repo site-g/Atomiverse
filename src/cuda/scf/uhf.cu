@@ -530,8 +530,16 @@ int UHF::drive_loop_(cuda::Context& ctx, cuda::Frame& frame, int budget,
     if (!criterion)
         throw std::invalid_argument(
             "CUDA UHF graph requires the built-in SCF criterion");
+    // Only the private stages have a fixed first-step/repeat signature
+    // and no host admission work. Even a capturable extension can have
+    // a per-execution before_launch hook.
+    const IterationStatus* component_status = nullptr;
+    for (const auto& slot : plan().slots)
+        for (const auto& op : slot.ops)
+            if (!dynamic_cast<UhfStage*>(op.component))
+                component_status = &status_;
     const auto final = loop_->slot.cycle->replay(
-        ctx.stream,
+        ctx.stream, frame, component_status,
         [&](void* stream, int step) {
             struct RestoreStream {
                 cuda::Context& ctx;
@@ -542,14 +550,18 @@ int UHF::drive_loop_(cuda::Context& ctx, cuda::Frame& frame, int budget,
             step_stages_(ctx, frame, step);
         },
         criterion->scf_policy(), cap, conv_tol_grad);
-    const int iters = final.count;
-    iterations_ = iters;
-    if (this->publish_verdict_(final.decision) == Verdict::Stop)
+    iterations_ = final.count;
+    const bool requested = status_.stop_requested;
+    if (this->publish_verdict_(final.decision) == Verdict::Stop) {
+        if (requested)
+            throw std::runtime_error("CUDA UHF stopped by component: "
+                                     + status_.reason);
         throw std::runtime_error("CUDA UHF eigensolver failure, alpha="
                                  + std::to_string(final.info[0]) + "/"
                                  + std::to_string(final.info[1])
                                  + ", beta=" + std::to_string(final.info[2])
                                  + "/" + std::to_string(final.info[3]));
+    }
     if (!this->converged())
         throw std::runtime_error("cuda::scf::UHF: SCF did not converge within "
                                  + std::to_string(cap) + " iterations");
@@ -573,7 +585,7 @@ int UHF::drive_loop_(cuda::Context& ctx, cuda::Frame& frame, int budget,
     energy_available_ = retrieve;
     last_device_sp_ = true;
     guard.complete = true;
-    return iters;
+    return iterations_;
 }
 
 void UHF::build_on(cuda::Context& ctx, cuda::Frame& frame) {

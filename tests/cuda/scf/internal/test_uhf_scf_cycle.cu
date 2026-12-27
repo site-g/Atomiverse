@@ -80,3 +80,11 @@ TEST(UhfProgress, AdvanceResumesRingAfterRejectedPolishAndHonorsSolverStop) {
     EXPECT_EQ(progress.decision.result(), ATV::Verdict::Converged);
     EXPECT_EQ(progress.count, progress.last_variant + 4);
 }
+
+TEST(UhfAcceptance, JudgePreservesComponentStopOverConvergence) {
+    const ATV::cuda::scf::internal::UhfAcceptance criterion{true, true};
+    const int info[4]{};
+    const auto vote = criterion.judge(true, true, info);
+    EXPECT_EQ(vote.result(), ATV::Verdict::Stop);
+    EXPECT_EQ(vote.reason, decltype(vote)::none);
+}

@@ -28,6 +28,7 @@
 #include <functional>
 #include <memory>
 
+#include "atomiverse/core/iteration_status.h"
 #include "atomiverse/cuda/driver/internal/device_verdict.cuh"
 #include "atomiverse/cuda/frame/frame.cuh"
 #include "atomiverse/cuda/scf/scf_workspace.cuh"
@@ -61,10 +62,12 @@ struct UhfBeta {
 /// Device policy supplied by the registered UHF criterion.
 struct UhfAcceptance {
     bool required;
+    bool stop_requested = false;
     __host__ __device__ driver::internal::DeviceVerdict
     judge(bool polish, bool candidate, const int* info) const {
         driver::internal::DeviceVerdict decision{};
-        decision.stopped = info[0] || info[1] || info[2] || info[3];
+        decision.stopped =
+            stop_requested || info[0] || info[1] || info[2] || info[3];
         decision.add(
             0, polish && candidate ? Verdict::Converged : Verdict::Continue,
             required);
@@ -111,7 +114,8 @@ class UhfScfCycle {
     void step_diagonalize(void* stream, cuda::Frame& frame, int step);
     void step_density(void* stream, cuda::Frame& frame, int step);
     void step_check(void* stream, cuda::Frame& frame, int step);
-    UhfProgress replay(void* stream,
+    UhfProgress replay(void* stream, cuda::Frame& frame,
+                       const IterationStatus* component_status,
                        const std::function<void(void*, int)>& dispatch,
                        UhfAcceptance criterion, int cap, double gradient_limit);
     double spin_square(void* stream) const;
@@ -126,6 +130,7 @@ class UhfScfCycle {
     void* blas_workspace_ = nullptr;
     bool built_ = false;
     void* mix_branch_ = nullptr;
+    cudaGraphExec_t mix_exec_ = nullptr;
     UhfProgress* progress_ = nullptr;
 
     SCFWorkspace workspace_;

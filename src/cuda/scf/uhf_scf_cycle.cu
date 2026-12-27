@@ -18,7 +18,9 @@
 #include "cublas_dispatch.cuh"
 
 #include <atomiverse/cuda/device/compat/cuda_runtime.h>
+#include <chrono>
 #include <cmath>
+#include <semaphore>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -35,7 +37,11 @@ struct Replay {
     cudaStream_t body{}, branch{};
     cudaGraph_t graph{};
     cudaGraphExec_t exec{};
+    driver::internal::DeviceVerdict* vote{};
+    std::binary_semaphore ready{0};
     ~Replay() {
+        if (vote)
+            cudaFreeHost(vote);
         if (exec)
             cudaGraphExecDestroy(exec);
         if (graph)
@@ -53,14 +59,16 @@ __global__ void choose_mix(const UhfProgress* state, int variant,
                                                 : variant == state->variant);
 }
 
+template <bool repeat = true>
 __global__ void advance_cycle(UhfProgress* state, const int* candidate,
                               UhfAcceptance criterion, int cap,
                               cudaGraphConditionalHandle loop) {
     state->decision = criterion.judge(state->polish, *candidate, state->info);
     state->advance(*candidate);
-    cudaGraphSetConditional(loop, state->count < cap
-                                      && state->decision.result()
-                                             == Verdict::Continue);
+    if constexpr (repeat)
+        cudaGraphSetConditional(loop, state->count < cap
+                                          && state->decision.result()
+                                                 == Verdict::Continue);
 }
 #endif
 
@@ -224,6 +232,9 @@ void UhfScfCycle::step_mix(void* stream, cuda::Frame& frame, int step) {
     if (delta) {
         delta->mix(*diis_alpha_, *diis_beta_, ctx, workspace_, other);
 #if !defined(ATV_GPU_HIP) && CUDART_VERSION >= 12040
+    } else if (mix_exec_ && step > 0) {
+        ATV_CUDA_CHECK(
+            cudaGraphLaunch(mix_exec_, static_cast<cudaStream_t>(stream)));
     } else if (mix_branch_) {
         auto body = static_cast<cudaStream_t>(stream);
         for (int variant = 0; variant <= UhfProgress::last_variant; ++variant) {
@@ -310,7 +321,8 @@ void UhfScfCycle::step_check(void* stream, cuda::Frame& frame, int step) {
         delta->check(ctx, workspace_, beta_);
 }
 
-UhfProgress UhfScfCycle::replay(void* stream,
+UhfProgress UhfScfCycle::replay(void* stream, cuda::Frame& frame,
+                                const IterationStatus* component_status,
                                 const std::function<void(void*, int)>& dispatch,
                                 UhfAcceptance criterion, int cap,
                                 double gradient_limit) {
@@ -321,8 +333,9 @@ UhfProgress UhfScfCycle::replay(void* stream,
     ATV_CUDA_CHECK(
         cuda::device_malloc(&blas_workspace_, SolverContext::blas_bytes));
     Replay capture;
-    ATV_CUDA_CHECK(
-        cudaStreamCreateWithFlags(&capture.body, cudaStreamNonBlocking));
+    if (!component_status)
+        ATV_CUDA_CHECK(
+            cudaStreamCreateWithFlags(&capture.body, cudaStreamNonBlocking));
     ATV_CUDA_CHECK(
         cudaStreamCreateWithFlags(&capture.branch, cudaStreamNonBlocking));
     UhfProgress result{};
@@ -332,20 +345,30 @@ UhfProgress UhfScfCycle::replay(void* stream,
     ATV_CUDA_CHECK(
         cudaStreamBeginCapture(cu, cudaStreamCaptureModeThreadLocal));
     try {
-        dispatch(cu, 0);
-        graph_capture::splice_conditional(
-            cu, capture.body, cudaGraphCondTypeWhile,
-            [&](cudaGraphConditionalHandle loop) {
-                advance_cycle<<<1, 1, 0, cu>>>(
-                    progress_, workspace_.d_converged, criterion, cap, loop);
-            },
-            [&](cudaStream_t body, cudaGraphConditionalHandle loop) {
-                mix_branch_ = capture.branch;
-                dispatch(body, 1);
-                mix_branch_ = nullptr;
-                advance_cycle<<<1, 1, 0, body>>>(
-                    progress_, workspace_.d_converged, criterion, cap, loop);
-            });
+        if (component_status) {
+            // Capture just the device-selected DIIS/polish branches. All
+            // mounted operations retain their order in the backend walk.
+            mix_branch_ = capture.branch;
+            step_mix(cu, frame, 1);
+            mix_branch_ = nullptr;
+        } else {
+            dispatch(cu, 0);
+            graph_capture::splice_conditional(
+                cu, capture.body, cudaGraphCondTypeWhile,
+                [&](cudaGraphConditionalHandle loop) {
+                    advance_cycle<<<1, 1, 0, cu>>>(progress_,
+                                                   workspace_.d_converged,
+                                                   criterion, cap, loop);
+                },
+                [&](cudaStream_t body, cudaGraphConditionalHandle loop) {
+                    mix_branch_ = capture.branch;
+                    dispatch(body, 1);
+                    mix_branch_ = nullptr;
+                    advance_cycle<<<1, 1, 0, body>>>(progress_,
+                                                     workspace_.d_converged,
+                                                     criterion, cap, loop);
+                });
+        }
         ATV_CUDA_CHECK(cudaGetLastError());
     } catch (...) {
         mix_branch_ = nullptr;
@@ -354,7 +377,40 @@ UhfProgress UhfScfCycle::replay(void* stream,
     }
     ATV_CUDA_CHECK(cudaStreamEndCapture(cu, &capture.graph));
     ATV_CUDA_CHECK(cudaGraphInstantiate(&capture.exec, capture.graph, 0));
-    ATV_CUDA_CHECK(cudaGraphLaunch(capture.exec, cu));
+    if (!component_status) {
+        ATV_CUDA_CHECK(cudaGraphLaunch(capture.exec, cu));
+    } else {
+        // One admission in flight. A host hook cannot be predicated off
+        // after convergence, so publish each finished vote before admitting
+        // another iteration. The mixer and solver state stay on device.
+        ATV_CUDA_CHECK(cudaMallocHost(&capture.vote, sizeof(*capture.vote)));
+        mix_exec_ = capture.exec;
+        for (int step = 0; step < cap; ++step) {
+            dispatch(cu, step);
+            criterion.stop_requested = component_status->stop_requested;
+            advance_cycle<false><<<1, 1, 0, cu>>>(
+                progress_, workspace_.d_converged, criterion, cap, 0);
+            ATV_CUDA_CHECK(cudaGetLastError());
+            ATV_CUDA_CHECK(cudaMemcpyAsync(capture.vote, &progress_->decision,
+                                           sizeof(*capture.vote),
+                                           cudaMemcpyDeviceToHost, cu));
+            ATV_CUDA_CHECK(cudaLaunchHostFunc(
+                cu,
+                [](void* signal) {
+                    static_cast<std::binary_semaphore*>(signal)->release();
+                },
+                &capture.ready));
+            while (!capture.ready.try_acquire_for(std::chrono::seconds(1))) {
+                // A stream fault can suppress the callback.
+                auto error = cudaStreamQuery(cu);
+                if (error != cudaErrorNotReady)
+                    ATV_CUDA_CHECK(error);
+            }
+            if (capture.vote->result() != Verdict::Continue)
+                break;
+        }
+        mix_exec_ = nullptr;
+    }
     ATV_CUDA_CHECK(cudaMemcpyAsync(&result, progress_, sizeof(result),
                                    cudaMemcpyDeviceToHost, cu));
     ATV_CUDA_CHECK(cudaStreamSynchronize(cu));
