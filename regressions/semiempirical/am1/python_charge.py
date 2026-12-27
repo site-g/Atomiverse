@@ -88,6 +88,11 @@ def replay(name, pin, sqm, device="cpu"):
     warm = method.forces(displaced)
     cold = av.AM1(max_iter=1000, **options).forces(displaced)
     near(warm, cold, 1e-5)
+    samples["displaced"] = (warm, cold)
+    if device == "cuda":
+        np.testing.assert_allclose(
+            samples["displaced"], reference["displaced"], rtol=1e-9, atol=0
+        )
     print(
         json.dumps(
             dict(

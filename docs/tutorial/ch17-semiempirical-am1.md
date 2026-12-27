@@ -166,8 +166,7 @@ change the constructor to `av.AM1(charge=1, multiplicity=2, device="cuda")`.
 CUDA supports isolated CHNO ions and open shells in FP64 with at most 32
 valence orbitals through standalone `run` and `forces`.
 
-RM1's
-shipped table covers H/C/N/O/P/S; a parameter row is not evidence that every
+RM1's shipped table covers H/C/N/O/P/S. A parameter row does not establish that every
 chemical environment has been externally validated. The independent complete
 force fixtures currently cover CHNO. A wrapping box can be used to unwrap one
 isolated CPU fragment; it does not introduce periodic electronic interactions.
@@ -180,8 +179,9 @@ preserving existing forces. `run(const frame)` updates only the method result.
 `forces(frame)` overwrites energy, charges and forces. An explicit
 `last_result()` after a nested solve can download charges and requested forces.
 Both reject stress, non-CHNO species and periodic cells. Mounted CUDA
-methods require neutral singlets. CUDA Evaluate mounts the method directly and accumulates requested
-energy/force contributions; its results and failure/retry behavior are checked
+methods require neutral singlets. CUDA Evaluate mounts the method directly
+and accumulates requested energy and force contributions. Its results and
+failure recovery are checked
 against standalone calls. Both CUDA methods pass initial-force preparation,
 2+2 versus four-step MD continuation and CPU/CUDA four-step agreement at
 `dt = 0.01 fs`. Three steepest-descent steps lower energy; this is not a

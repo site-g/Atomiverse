@@ -759,7 +759,7 @@ void NddoWorkspace::ensure(const cuda::Frame& frame, cudaStream_t stream,
                 ATV_CUDA_CHECK(ATV::cuda::device_malloc(&eigen_work, bytes));
             } else {
 #ifndef ATV_GPU_HIP
-                setup_solver(ion);
+                setup_solver();
 #else
                 check_solver(cusolverDnDsyevd_bufferSize(
                     solver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER, n,
