@@ -9,6 +9,9 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 18 replays](cpu-python.md#round-18-replays) for DFTB0, RHF damping,
+local PILE, expanded LJ, plane-wave spectra and multi-harmonic torsions.
+
 See [round 16 replays](cpu-python.md#round-16-replays) for NVT rollback,
 IPEA-xTB dynamics, Löwdin populations, periodic D2 and Stillinger–Weber.
 
