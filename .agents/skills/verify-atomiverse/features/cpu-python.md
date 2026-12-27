@@ -193,11 +193,6 @@ and sampler across calls.
 These checks describe the indicated CPU revisions only. Evidence paths
 start at the slug directory above, outside `final/`.
 
-- **td-dftb-pin** at `63d67b96` has no dedicated catalogue ID. See the
-  [TD-DFTB row](../../../../docs/roadmap/semiempirical.md) on that branch.
-  Follow `regressions/semiempirical/td-dftb/REFERENCE.md` to pipe both
-  DFTB+ 26.1 mio-1-1 decks and spin channels from `pin_td_dftb.py` into
-  `public.py` for `DFTB2.td_casida`. See `verify-63d67b96.jsonl`.
 - **ks-hessian-python** uses `dft.rks.hessian` and `dft.uks.hessian`.
   See [round 22](#round-22-replays) for the landed replay. The original run used the PySCF 2.15.1
   environment in `verifyf5.command` to run `python -m benchmarks.compare.ks_hessian --system water`
@@ -422,3 +417,51 @@ open. Compare positions and velocities by tag. The 25 CPU snapshots matched
 LAMMPS 20250722 at `8171ffaab` in `wall-reflect/independent-8171.jsonl`.
 See `wall-reflect/recheck-6b6f6f0a3.jsonl` for the later Box documentation
 correction. Neither record establishes a dev landing or CUDA coverage.
+
+## Round 23 replays
+
+Read CPU and CUDA state at the product revision via the [backend lookup](#backend-lookup).
+These public Python comparisons cover CPU only. Paths below start at the product
+root. Evidence paths start at the [evidence root](#landed-on-dev) without `final/`.
+
+### Plane-wave nonlinear core correction
+
+For **pw-nlcc-python**, read the NLCC row in `docs/roadmap/dft.md` alongside
+`dft.pw.periodic`. The wider periodic campaign does not establish CUDA Python
+coverage for NLCC. With a writable scratch directory in `work`, run
+`python -B -m regressions.pw.nlcc.replay "$work/native.jsonl"`. The replay calls
+`PW.forces(frame)` then `stress(frame)` and checks all four QE 7.6 records
+and both core effects. The standalone pin checker accepts subsets.
+Repeat with `--strip-all "$work/stripped.jsonl"` in place of the output argument.
+Expect exit 1 and a failed core effect for each spin treatment.
+See `pw-nlcc-python/verify-5335541d8.jsonl`.
+
+### Restricted TD-DFTB
+
+For **td-dftb-pin-finish**, look up `td-dftb-pin`. Follow the pipeline in
+`regressions/semiempirical/td-dftb/REFERENCE.md` with DFTB+ 26.1 on PATH and
+`SK` pointing to mio-1-1. Pipe both decks and both channels to `public.py`.
+Check `DFTB2.td_casida(frame, 2, channel)` at fixed Cartesian coordinates
+in 20, 4 and 6 Å boxes. Keep the dark first root when comparing oscillator
+strengths. See `td-dftb-pin-finish/verify-0acac277.jsonl`.
+
+### Molecular GGA family
+
+For **gga-family-proof**, use the four [molecular KS campaign](#molecular-ks-campaign)
+IDs. Run `python -B -m tools.pyscf_oracle.pin_gga_family` with PySCF 2.15.1.
+Match the def2-SVP PBEsol, RevPBE and RPBE cases by row and system to the
+CPU adapter in `benchmarks/scf/dft.py`. The 21 cases yield 21 energies and
+12 moving-grid force arrays. See `gga-family-proof/head-52cf04579/verify-accuracy.jsonl`.
+For the two evidence links, check `doxygen --version` in the manual build
+environment first. The successful strict build used Doxygen 1.9.8.
+
+### Restricted MP2 Hessian
+
+For **mp2-hessian**, look up `post-hf.rmp2.hessian`. Run
+`python -B -m tools.pyscf_oracle.pin_mp2_hessian` with PySCF 2.15.1.
+Use `benchmarks/scf/bench_mp2_hessian.py` and the adapters in
+`benchmarks/scf/hf.py` for the all-electron Cartesian comparison.
+`scf.MP2Hessian(mp2).run(frame)` returns an atom-major matrix in eV/Å².
+The adapter converts it to Ha/Bohr² before comparison. Check the input
+coordinates remain unchanged. See `mp2-hessian/records-2222.jsonl` for
+the four water pins and the 24-atom chain.
