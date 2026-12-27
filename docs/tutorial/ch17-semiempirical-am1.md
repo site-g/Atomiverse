@@ -134,7 +134,31 @@ print(method.last_result().total_energy_ev)  # -11.396427 eV
 print(method.forces(frame))  # eV/Å
 ```
 
-The second call reuses the converged spin densities. Both spins and the total
+The second call reuses the converged spin densities. For an ion, set the
+molecular charge in units of the elementary charge. Positive charge removes
+electrons. The water radical cation has seven valence electrons, four in the
+alpha channel and three in the beta channel.
+
+```python
+import atomiverse as av
+import molpy
+import numpy as np
+
+ion = molpy.Frame({"atoms": {
+    "atomic_number": np.array([8, 1, 1], dtype=np.uint32),
+    "mass": np.array([15.999, 1.008, 1.008]),
+    "x": np.array([0.01, 0.96, -0.23]),
+    "y": np.array([0.02, 0.01, 0.94]),
+    "z": np.array([0.01, 0.01, 0.09]),
+}})
+ion.meta["units_style"] = "electronic"
+cation = av.AM1(charge=1, multiplicity=2, device="cpu")
+cation.run(ion)
+print(sum(cation.last_result().mulliken_charges))  # approximately +1 e
+print(cation.forces(ion))  # eV/Å
+```
+
+Construct a new method to change charge or multiplicity. Both spins and the total
 density must meet the requested tolerance or 1e-13, whichever is tighter.
 If the SCF runs out of iterations, raise `method.max_iter` and retry.
 A failed trial never supplies a new warm start. Use `device="cuda"` for

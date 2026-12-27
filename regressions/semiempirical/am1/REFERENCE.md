@@ -888,3 +888,48 @@ in atom count before distance screening.
 With matched conventions the maximum errors against the archived SQM 19
 samples are 8.68e-9 eV in potential changes and 4.72e-11 eV/Å in forces.
 The native replay continues to use the OpenMOPAC pins.
+
+### Standalone molecular ions
+
+Run from the repository root with the Python extension installed.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python -B regressions/semiempirical/am1/python_charge.py
+python -B tools/sqm_oracle/pin_am1_charge.py --sqm "$AMBERHOME/bin/sqm" \
+    --inputs tools/sqm_oracle/inputs/am1-charge --output "$TMPDIR/am1-charge-sqm.jsonl"
+archive="$TMPDIR/am1-charge-mopac"
+mkdir -p "$archive/outputs"
+cp -r tools/tb_oracle/inputs/mopac/charge-23.2.5/inputs "$archive/"
+(
+    cd "$archive/outputs"
+    cp ../inputs/*.mop .
+    for deck in *.mop; do mopac "$deck"; done
+    for file in *.aux *.out; do mv "$file" "$file.txt"; done
+)
+python -B tools/tb_oracle/extract_mopac_pin.py "$archive"
+```
+
+The native reference is OpenMOPAC 23.2.5, recorded in
+`tools/tb_oracle/inputs/mopac/charge-23.2.5/pins.json`. The singlets
+NH₄⁺, HCO₂⁻ and N(CH₃)₄⁺ have 4, 9 and 16 occupied orbitals per spin.
+The H₂O⁺ and bent CO₂⁻ doublets have (4, 3) and (9, 8) alpha and beta
+occupations. The extractor checks each unrestricted density trace.
+The doublet decks omit optional PULAY because that setting crashed this
+oracle on both ions. All decks retain SCFCRT=1.D-12.
+
+For the same singlets, `tools/sqm_oracle/outputs/am1-charge-sqm.jsonl`
+records AmberTools 26.0 SQM 19 decks, totals and gradients. Use
+`sqm=True` only for this comparison. AmberClassic at the revision in
+`tools/sqm_oracle/provenance.json` subtracts qmcharge from the core sum
+in qm2_load_params_and_allocate. Its qm2_h1elec and qm2_scf use STO-6G
+overlaps and the occupied density. Convert qm2_get_qm_forces gradients
+to forces with −1/23.061 as above.
+
+For fresh and reused methods and a retry after iteration exhaustion, require
+absolute errors at most 1e-6 eV in total energy and 1e-5 eV/Å per force
+component. Native heat of formation must agree within 1e-6 kcal/mol and
+charges and unrestricted populations within 1e-7 e. SQM prints charges
+to three decimals, checked within 1e-3 e. Only unrounded method charges
+enter the 1e-10 e total charge and inferred electron-count checks.
+A separate displacement tests density reuse against a fresh force call.

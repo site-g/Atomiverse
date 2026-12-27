@@ -79,6 +79,8 @@ def AM1(charge: int = 0, multiplicity: int = 1, max_iter: int = 200,
         sqm: bool = False):
     """Construct AM1 with spin multiplicity 2S+1.
 
+    Molecular charge is in elementary charges. Positive values remove
+    electrons, so H₂⁺ uses charge=1 and multiplicity=2.
     Use multiplicity=2 for a doublet or 3 for a triplet. Standalone run
     and forces solve separate spin densities above multiplicity 1, with
     density_tol capped at 1e-13. CUDA requires neutral, isolated CHNO in
