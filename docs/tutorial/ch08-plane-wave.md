@@ -636,7 +636,16 @@ energy includes the signed smearing contribution in `result.e_entropy`.
 For a fixed triplet with two electrons, set `solver.spin_polarized = True`,
 `solver.multiplicity = 3` and `solver.smearing = "none"` before calling
 `solver.forces(frame)`. The minority channel has no occupied bands.
+
 With smearing, multiplicity sets the initial spin density. Both channels
-then share one chemical potential. In LSDA, first-order Methfessel–Paxton
-filling can give a small negative minority population. The solver keeps
-its sign when computing the density and stress.
+then share one chemical potential. For collinear first-order Methfessel–Paxton
+(MP1) with PBE, PBEsol, RevPBE or RPBE, `CudaPW` requires a populated
+minority seed. In the Si₂ example above, the two pseudopotentials supply
+eight valence electrons. Setting `solver.spin_polarized = True` and
+`solver.multiplicity = 3` starts with five majority and three minority
+electrons. A multiplicity of 9 leaves the minority channel empty and
+raises `ValueError`.
+
+LSDA MP1 accepts an empty minority seed. Filling can give a small negative
+minority population. The solver keeps its sign when computing the density
+and stress.

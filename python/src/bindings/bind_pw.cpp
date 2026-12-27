@@ -415,7 +415,9 @@ void bind_method(nb::module_& m, const char* name) {
             "by the 'methfessel_paxton' smearing. At order 1, collinear LSDA, "
             "PBE, PBEsol, RevPBE and RPBE retain signed densities. "
             "Local polarization is clipped. Gradient correlation vanishes "
-            "outside the physical polarization interval.")
+            "outside the physical polarization interval. For collinear MP1, "
+            "CudaPW requires a populated minority seed for PBE-family "
+            "functionals. LSDA also accepts an empty minority seed.")
         .def_rw("extra_bands", &PW::extra_bands,
                 "Empty bands beyond ceil(N_e/2) to solve for when smearing "
                 "is on (default 4, per spin channel when collinear). "
