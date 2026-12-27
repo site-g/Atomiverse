@@ -32,3 +32,16 @@ TEST(NddoSystem, InitialDiagonalDensityGuessDistributesChargeOverAllOrbitals) {
     for (std::size_t i = 0; i < diagonal.size(); ++i)
         EXPECT_NEAR(diagonal[i], i < 4 ? 1.125 : 0.875, 2e-12);
 }
+
+TEST(NDDOSystem, ConstructorCountsChargedDoubletOccupations) {
+    cpu::Frame frame(3);
+    auto z = frame.span(kAtom_atomic_number);
+    z[0] = 8;
+    z[1] = z[2] = 1;
+    for (int charge : {-1, 1}) {
+        const NDDOSystem ion{frame, charge, 2};
+        EXPECT_EQ(ion.n_electrons, 8 - charge);
+        EXPECT_EQ(ion.n_alpha, (9 - charge) / 2);
+        EXPECT_EQ(ion.n_beta, (7 - charge) / 2);
+    }
+}
