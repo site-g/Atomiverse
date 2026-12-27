@@ -390,6 +390,10 @@ std::array<int, 2> PW::prepare_(const cpu::Frame& frame,
                 "parity (need N↑,N↓ non-negative integers)");
         n_alpha = (n_elec + mag) / 2;
         n_beta = (n_elec - mag) / 2;
+        if (smearing == electronic::Smearing::methfessel_paxton && mp_order == 1
+            && n_beta == 0 && cpu::xc::is_pbe_family(xc))
+            throw std::invalid_argument(
+                "CudaPW requires a populated minority seed for PBE-family MP1");
     } else {
         // Fixed closed-shell occupations require even n_elec. Metallic smear
         // fills fractional occupations and accepts odd valence counts (Al).
@@ -494,7 +498,10 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         && limit > 0 && this->criteria_.size() == 1
         && this->criteria_[0] == &loop_->criterion && plain;
 #endif
-    if (xc == cpu::xc::XCType::PZ81 && !resident)
+    if (xc == cpu::xc::XCType::PZ81
+        && (!resident || n_kpts != 1
+            || !(smearing == electronic::Smearing::fermi_dirac
+                 || (spin_polarized && !use_smear))))
         throw std::invalid_argument("cuda::pw::PW: PZ81 requires the resident "
                                     "Gamma FD or fixed spin SCF plan");
 
@@ -592,7 +599,8 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         solver.ensure_ritz_cache(spin_polarized ? 2 : 1);
     std::unique_ptr<internal::TsDispersion> ts;
     if (const auto* model = std::get_if<ATV::pw::TS>(&dispersion)) {
-        if (!resident || spin_polarized || !frozen_slice)
+        if (!resident || spin_polarized || !frozen_slice || n_kpts != 1
+            || smearing != electronic::Smearing::fermi_dirac)
             throw std::invalid_argument(
                 "CUDA PW TS requires resident restricted Gamma Fermi-Dirac");
         ts = std::make_unique<internal::TsDispersion>(

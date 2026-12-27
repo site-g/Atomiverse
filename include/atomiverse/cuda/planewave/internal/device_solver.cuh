@@ -71,7 +71,7 @@ struct FermiState {
     double hartree, rho_vxc, xc; // Final energy contractions [Ha].
     double energy, previous, residual, band_threshold;
     int iterations, failure;
-    bool converged, anchored;
+    bool converged, anchored, spin_trial;
     struct Root {
         double minimum, maximum, capacity, lower, upper, first, second, count;
         double accepted, error, step;

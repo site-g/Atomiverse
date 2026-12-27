@@ -144,7 +144,8 @@ struct DavidsonState {
     // (columns seeds..seeds+guesses) until the first capacity restart.
     double tolerance;
     int seeds, guesses;
-    bool predicting = false;
+    int predictor_round = 0;
+    double initial_worst = 0, worst = 0;
     int poor = 0;
     int expanding = 0;
     double bound = 0;
@@ -273,9 +274,13 @@ __global__ void count_levels(Levels levels, FermiState* state) {
     int i = blockIdx.x * kBlock + threadIdx.x;
     auto& r = state->root;
     double count = 0, first = 0, second = 0;
+    const bool refine = levels.channels == 1
+                        && levels.kind == electronic::Smearing::fermi_dirac;
     if (i < levels.count()) {
         double x = (levels.energy[i] - state->mu) / levels.width;
         count = levels.factor(i) * levels.fraction(x, r.gaussian);
+        if (refine)
+            first = count * (1. - fermi_fraction(x));
         if (r.phase >= FermiState::Root::newton && fabs(x) <= 40) {
             double g = levels.factor(i) * levels.gaussian(x);
             first = g * (1.5 - x * x) / levels.width;
@@ -285,7 +290,7 @@ __global__ void count_levels(Levels levels, FermiState* state) {
     double total = LevelReduce(temp).Sum(count);
     if (!threadIdx.x)
         atomicAdd(&r.count, total);
-    if (r.phase >= FermiState::Root::newton) {
+    if (refine || r.phase >= FermiState::Root::newton) {
         __syncthreads();
         first = LevelReduce(temp).Sum(first);
         __syncthreads();
@@ -324,6 +329,11 @@ __global__ void advance_root(Levels levels, FermiState* state,
         return;
     }
     if (fabs(error) <= 1e-10) {
+        // RestrictedBands::refine_mu uses the same linear-regime guard.
+        if (levels.channels == 1
+            && levels.kind == electronic::Smearing::fermi_dirac
+            && fabs(error) < first * 1e-3)
+            mu -= levels.width * error / first;
         if (r.gaussian) {
             r.gaussian = false;
             r.phase = Root::newton;
@@ -434,7 +444,7 @@ __global__ void initialize(DavidsonState* state, int initial, int rounds,
     *state = {initial, initial, 0, rounds, false, tolerance, seeds, guesses};
 }
 
-// Restricted, non-accepting SCF sweeps may start from only the previous
+// Non-accepting SCF sweeps may start from only the previous
 // Ritz block. Preserve the independent pool and its H images for the same
 // first-residual restart as cpu::pw::internal::DavidsonSolver::step.
 __global__ void predict_panel(const FermiState* scf, double target, int budget,
@@ -444,7 +454,7 @@ __global__ void predict_panel(const FermiState* scf, double target, int budget,
                               cuDoubleComplex* basis, cuDoubleComplex* h_basis,
                               cuDoubleComplex* backup, DavidsonState* state) {
     if (!scf->iterations || scf->iterations + 1 >= budget
-        || scf->band_threshold <= target)
+        || (!scf->spin_trial && scf->band_threshold <= target))
         return;
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < ng * initial) {
@@ -456,7 +466,7 @@ __global__ void predict_panel(const FermiState* scf, double target, int budget,
     if (!i) {
         state->active = state->previous = bands;
         state->guesses = 0;
-        state->predicting = true;
+        state->predictor_round = 1;
     }
 }
 
@@ -479,6 +489,8 @@ __global__ void restore_seeds(const DavidsonState* state, int size,
 __global__ void count_expansion(DavidsonState* state, int bands,
                                 const double* residual) {
     int b = blockIdx.x * kBlock + threadIdx.x;
+    if (b < bands && state->predictor_round)
+        atomic_max_nonneg(&state->worst, residual[b]);
     if (b < bands && residual[b] > state->tolerance)
         atomicAdd(&state->expanding, 1);
 }
@@ -499,6 +511,14 @@ __global__ void restart_panel(const DavidsonState* state, int ng, int bands,
 
 __global__ void prepare_expansion(DavidsonState* state, int ng, int bands,
                                   int capacity) {
+    if (state->predictor_round == 1) {
+        state->initial_worst = state->worst;
+        state->poor = state->expanding && state->worst > .01;
+    }
+    // Match DavidsonSolver::step: two improving corrections suffice for
+    // a trial density. Only an independent sweep can accept the density.
+    if (state->predictor_round == 3 && state->worst < state->initial_worst)
+        state->frozen = true;
     if (capacity < ng && state->active + state->expanding > capacity) {
         state->previous = state->active = bands;
         state->guesses = 0;
@@ -527,7 +547,8 @@ __global__ void check_projection(const DavidsonState* panel,
 
 __global__ void finish_iteration(FermiState* state, const double* terms,
                                  double ewald, double tolerance, int budget,
-                                 double target, bool adaptive, const double* ts,
+                                 double target, bool adaptive, bool spin_smear,
+                                 const double* ts,
                                  cudaGraphConditionalHandle handle) {
     state->previous = state->energy;
     state->hartree = terms[1];
@@ -551,8 +572,11 @@ __global__ void finish_iteration(FermiState* state, const double* terms,
     ++state->iterations;
     if (!isfinite(state->energy) || !isfinite(state->residual))
         state->failure = 1;
+    const bool settled = state->iterations > 2 && state->residual < tolerance;
     state->converged = !state->failure && (!adaptive || current == target)
-                       && state->iterations > 2 && state->residual < tolerance;
+                       && settled && !state->spin_trial;
+    state->spin_trial =
+        spin_smear && !settled && state->iterations + 1 < budget;
     cudaGraphSetConditional(handle, !state->failure && !state->converged
                                         && state->iterations < budget);
 }
@@ -605,8 +629,6 @@ __global__ void normalize_direction(DavidsonState* state, cuDoubleComplex* x,
     if (!i) {
         if (!finite && !state->frozen)
             atomicCAS(&state->failure, 0, -3);
-        if (state->predicting && residual[0] > .01)
-            atomicExch(&state->poor, 1);
         *accepted = keep;
     }
     if (i < ng) {
@@ -652,11 +674,14 @@ __global__ void finish_round(DavidsonState* state, int bands, int capacity,
         state->active = min(capacity, state->active + ranks[bands]);
     state->bound = 0;
     state->expanding = 0;
-    state->predicting = false;
+    state->worst = 0;
+    if (state->predictor_round)
+        ++state->predictor_round;
     if (state->poor) {
         state->guesses = bands;
         state->active = state->previous = state->seeds + bands;
         state->poor = false;
+        state->predictor_round = 0;
         return;
     }
     state->frozen = state->active == state->previous || --state->remaining == 0;
@@ -1374,6 +1399,30 @@ void DeviceBandSolver::enqueue_solve(int max_iter, double tolerance,
             enqueue_sweep();
 }
 
+// A tall, narrow Q†X gives GEMM too few output tiles. Split its
+// contracted dimension over G tiles and reduce complex partial dots.
+__global__ void panel_overlap(const cuDoubleComplex* q,
+                              const cuDoubleComplex* x, int ng, int rank,
+                              cuDoubleComplex* out) {
+    const int pair = blockIdx.y;
+    const int g = blockIdx.x * kBlock + threadIdx.x;
+    double re = 0, im = 0;
+    if (g < ng) {
+        auto a = q[size_t(pair % rank) * ng + g],
+             b = x[size_t(pair / rank) * ng + g];
+        re = a.x * b.x + a.y * b.y;
+        im = a.x * b.y - a.y * b.x;
+    }
+    __shared__ LevelReduce::TempStorage temp;
+    re = LevelReduce(temp).Sum(re);
+    __syncthreads();
+    im = LevelReduce(temp).Sum(im);
+    if (!threadIdx.x) {
+        atomicAdd(&out[pair].x, re);
+        atomicAdd(&out[pair].y, im);
+    }
+}
+
 // Match pw_subspace.cpp's recursive two-pass projection. Each right
 // subpanel depends on the normalized left half, including its zero
 // columns. Only the leaf norm is scalar. Seed norms must survive restarts.
@@ -1386,10 +1435,16 @@ void DeviceBandSolver::orthogonalize_panel(cufftDoubleComplex* panel,
                       int first, int count) -> void {
         auto* x = panel + size_t(first) * ng;
         for (int pass = 0; rank && pass < 2; ++pass) {
-            check_cublas(cublasZgemm(blas_, CUBLAS_OP_C, CUBLAS_OP_N, rank,
-                                     count, ng, &one, q, ng, x, ng, &zero,
-                                     d_ovlp_, rank),
-                         "panel overlap");
+            if (rank * count < n_blocks(ng) && rank * count <= 65535) {
+                ATV_CUDA_CHECK(cudaMemsetAsync(
+                    d_ovlp_, 0, sizeof(*d_ovlp_) * rank * count, stream_));
+                panel_overlap<<<dim3(n_blocks(ng), rank * count), kBlock, 0,
+                                stream_>>>(q, x, ng, rank, d_ovlp_);
+            } else
+                check_cublas(cublasZgemm(blas_, CUBLAS_OP_C, CUBLAS_OP_N, rank,
+                                         count, ng, &one, q, ng, x, ng, &zero,
+                                         d_ovlp_, rank),
+                             "panel overlap");
             check_cublas(cublasZgemm(blas_, CUBLAS_OP_N, CUBLAS_OP_N, ng, count,
                                      rank, &minus_one, q, ng, d_ovlp_, rank,
                                      &one, x, ng),
@@ -1567,7 +1622,9 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
     bind_kpoint(0);
     const bool adaptive =
         channels == 1 && filling != electronic::Smearing::none;
-    if (adaptive)
+    const bool spin_smear =
+        channels == 2 && filling != electronic::Smearing::none;
+    if (adaptive || spin_smear)
         d_seed_backup_ = device_alloc<cufftDoubleComplex>(
             2 * std::size_t(ng_cap_) * cap_sub_);
     const std::size_t levels = std::size_t(channels) * n_bands_ * n_kpts_;
@@ -1623,16 +1680,17 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
             bind_kpoint(k);
             initialize_panel(40, tolerance_, cached_ritz(k, spin), state,
                              adaptive);
-            if (adaptive
+            if ((adaptive || spin_smear)
                 && n_sub0_ + n_bands_
                        < panel_capacity(ng_, n_sub0_, n_bands_)) {
                 const auto* previous = cached_ritz(k, spin);
                 apply_h(previous, d_hritz_, n_bands_);
                 predict_panel<<<n_blocks(ng_ * (n_sub0_ + n_bands_)), kBlock, 0,
                                 stream_>>>(
-                    state, tolerance_, budget, ng_, n_bands_,
-                    n_sub0_ + n_bands_, previous, d_hritz_, d_sub_, d_hsub_,
-                    d_seed_backup_, reinterpret_cast<DavidsonState*>(d_state_));
+                    state, spin_smear ? INFINITY : tolerance_, budget, ng_,
+                    n_bands_, n_sub0_ + n_bands_, previous, d_hritz_, d_sub_,
+                    d_hsub_, d_seed_backup_,
+                    reinterpret_cast<DavidsonState*>(d_state_));
             }
             append_sweep(body);
             auto* panel = reinterpret_cast<DavidsonState*>(d_state_);
@@ -1668,7 +1726,7 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         density.mix(0, &state->iterations);
     finish_iteration<<<1, 1, 0, stream_>>>(
         state, terms, ewald, tolerance, budget, tolerance_, adaptive,
-        density.ts ? density.ts->correction() : nullptr, outer);
+        spin_smear, density.ts ? density.ts->correction() : nullptr, outer);
     end_capture();
     // finish_iteration already wrote the free energy. In particular, the
     // twelve independent strain solves consume no final potential or bands.

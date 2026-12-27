@@ -227,6 +227,24 @@ TEST(DeviceBandSolver, FillFermiReducesRaggedLevelTilesAgainstCpu) {
     }
 }
 
+TEST(DeviceBandSolver, FillFermiRefinesRestrictedElectronCount) {
+    Resources gpu;
+    const double data[] = {-.11, -.04, .05};
+    auto* levels = gpu.allocate<double>(3);
+    auto* state = gpu.allocate<dev::FermiState>(1);
+    ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), gpu.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(levels, data, sizeof(data),
+                                   cudaMemcpyHostToDevice, gpu.stream));
+    dev::DeviceBandSolver::fill_fermi(levels, gpu.allocate<double>(3), state, 3,
+                                      1, 3, .05, gpu.stream);
+    dev::FermiState result{};
+    ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+    EXPECT_EQ(result.failure, 0);
+    EXPECT_NEAR(result.charge, 3., 1e-14);
+}
+
 TEST(DeviceBandSolver, FillFermiStopsOnAnInsulatingPlateau) {
     Resources gpu;
     const double levels[] = {-2., 1.};

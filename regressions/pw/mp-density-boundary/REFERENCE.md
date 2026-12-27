@@ -81,7 +81,14 @@ python3 -m tools.qe_oracle.pin_mp_density_boundary check \
 Limits: 1e-5 Ha (energy and −TS), 1e-4 Ha/Bohr per force component,
 2e-3 eV/Å³ per stress component.
 
-## Algorithm
+## Current signed-density rule
+
+Collinear MP1 now uses the [QE spin convention](../empty-spin/REFERENCE.md#signed-density-convention)
+in both the SCF and the frozen derivative. The LSDA polarization is
+clipped at ±1 and the energy per particle is integrated against the signed
+total. The earlier linear continuation below describes the archived run.
+
+## Historical algorithm
 
 `electronic/vwn5_endpoint.h` (shared by `XCBuilder` on CPU and
 `xc_lsda_spin_grid` on CUDA). With a ≥ 0 the majority and b ≤ 0 the
