@@ -75,9 +75,11 @@ def extract(aux_path: Path, out_path: Path) -> dict:
         mult = spin["alpha"] - spin["beta"] + 1
         if {2: "DOUBLET", 3: "TRIPLET"}.get(mult) not in scalar("KEYWORDS").split():
             raise ValueError("Unexpected spin occupations")
-        if (sum(core) != spin["alpha"] + spin["beta"] or abs(sum(charges)) > 1e-10
+        charge = sum(int(k.split("=")[1]) for k in scalar("KEYWORDS").split()
+                     if k.startswith("CHARGE="))
+        if (sum(core) - charge != spin["alpha"] + spin["beta"] or abs(sum(charges) - charge) > 1e-10
                 or any(abs(z - p - q) > 1e-10 for z, p, q in zip(core, populations, charges))):
-            raise ValueError("Inconsistent neutral UHF populations")
+            raise ValueError("Inconsistent UHF populations")
         spin["populations_e"] = populations
     return {
         **spin,
