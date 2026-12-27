@@ -9,6 +9,10 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 31 replays](cpu-python.md#round-31-replays) for harmonic bonds,
+SETTLE, GPW sodium spectra, NPA, spin PBE endpoints, the RHF Hessian
+and explicit PW FFT grids.
+
 See [round 29 replays](cpu-python.md#round-29-replays) for metadynamics,
 periodic PW, virtual-site force ordering, TDA derivative couplings,
 triclinic minimum images and neutral ADC.

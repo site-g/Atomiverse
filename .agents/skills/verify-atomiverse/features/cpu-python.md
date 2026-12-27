@@ -53,7 +53,7 @@ If archived, read the member from `<slug>.tar.gz`.
 | remd-python · `sampling.remd-python` | Run `path/replica-exchange/check_remd.py`. Call `atomiverse.Remd.run(frame, rounds)` with BondHarmonic. Each run starts fresh and writes the cold slot back by tag. | Analytic dimer probabilities, exchange counts and cold energy in `final.jsonl` and `verify.out`. |
 | pw-lsda-mp1-tail-energy · [PW density boundary](../../../../docs/roadmap/dft.md) | Run pytest `tests/test_pw.py -k lsda_mp1_signed_minority_free_energy` for spin-polarized LSDA `PW.run(frame)` with first-order Methfessel–Paxton smearing. Stage `regressions/pw/empty-spin/pins` beside the copied Python tree at the same relative path. | QE 7.6 in `confirm.jsonl`. For the ten native cases, pass the compiled `probe.cpp` executable, each absolute pin path and a scratch log directory to `pw/empty-spin/check.py`. |
 | ewald-proof · `longrange.ewald` | Run `longrange/ewald/replay.py` with CoulLong and KSpaceEwald on Evaluate. Retain the charged-cell background correction on the three diagonal reference virials. | 36 LAMMPS 20250722 pins in the comparison recorded by `confirm-12915fffa.jsonl`. The catalogue's CUDA implementation has separate replay requirements. |
-| bond-harmonic-coincident-zero-rest · [Harmonic bond / angle](../../../../docs/roadmap/force-fields.md) | Run pytest `tests/test_evaluate_mirrors.py::test_harmonic_bond_force_and_virial`. Use `bond.Harmonic([0, 3], [0, rest])` in LJ units. At coincidence require zero force and virial and energy `3 * rest**2`. | Four LAMMPS 20250722 pins through Evaluate and zero-step MD in `confirm-58f4b2c0a.jsonl`. Use the defective kernel at `38a4e74e3` for the historical control. The merge parent already contained the fix. |
+| [bond-harmonic-coincident-zero-rest](#round-31-replays) · [Harmonic bond / angle](../../../../docs/roadmap/force-fields.md) | Run pytest `tests/test_evaluate_mirrors.py::test_harmonic_bond_force_and_virial`. Use `bond.Harmonic([0, 3], [0, rest])` in LJ units. At coincidence require zero force and virial and energy `3 * rest**2`. | Four original LAMMPS 20250722 pins through Evaluate and zero-step MD in `confirm-58f4b2c0a.jsonl`. Use the defective kernel at `38a4e74e3` for the historical control. The merge parent already contained the fix. |
 | hf-ecp · `hf.ecp` | Run pytest `tests/test_scf.py::TestEcp`. Set `rhf.ecp = "def2-ECP"` before `rhf.run(frame)` with spherical def2-SVP. Read `rhf.electron_count` after the solve. | PySCF 2.15.1 energies and valence counts for I₂ (50) and AuH (20) in `verification.jsonl`. This comparison covers energy and counts only. |
 
 At product revision `72c6ad65f`, the MP1 density boundary and harmonic
@@ -476,11 +476,7 @@ here start at `atomiverse-capability/` and include the actual directory name.
   cross term. See `qmmm-mechanical/recheck-b522de380.jsonl` for the PySCF
   and OpenMM checks, including link projection.
 - **settle-python-finish** · `md.settle-python`.
-  Run `regressions/md/constraints/settle_python.py`. Register
-  `md.FixSettle(dt, OH, hh)` with `MD.set_observer` before running MD.
-  Check stored velocities as well as bond lengths and free translation.
-  See `settle-python-finish/verify-20aecca93.jsonl` for 16 LAMMPS 20250722
-  snapshots. The native CUDA solver does not establish Python coverage.
+  See the [current water registration and replay](#round-31-replays).
 - **cc2-python** · `post-hf.cc2.energy`.
   Run pytest on the staged `tests/test_hf_bindings.py -k cc2`.
   Exercise `scf.CC2(rhf, diis=enabled, tol=1e-12).run(frame)` with both
@@ -672,10 +668,9 @@ without `final/`. Run the paired commands in a GPU job with the CUDA extension.
   `python -B -m benchmarks.periodic.gpw_spectra python --group matched`.
   The second `python` selects the public client. Replace it with the native
   client path for C++. Build the method with `GpwDft.build(frame)` before
-  calling `compute(method, frame)` on `gpw.Bands` or `gpw.Dos`. Repeat with
-  `--group na-discrepancies` and inspect historical failures separately.
-  See `gpw-bands/v56-confirm.jsonl` for 17 matched CP2K 2026.2 cases and
-  four Na discrepancies. Neither replay covers CUDA spectra.
+  calling `compute(method, frame)` on `gpw.Bands` or `gpw.Dos`. See [round 31](#round-31-replays)
+  for the sodium group. The four misses in `gpw-bands/v56-confirm.jsonl`
+  describe the earlier implementation.
 - **Weighted Si, same ID** — Run
   `python -B -m benchmarks.periodic.gpw_spectra python si-weighted si-moderate si-changed`
   with `Dos.use_method_k_list = True`. Both CPU clients check 16 electrons
@@ -749,3 +744,70 @@ They identify the public calls verified at landing.
   spectrum. An unprojected search can return a different root order.
   `ee-adc-python/verify-16d904310.jsonl` covers requests for 1 through 32
   states. Campaign migration is separate from this archived CPU replay.
+
+## Round 31 replays
+
+Use the [backend lookup](#backend-lookup) for each catalogue ID on dev.
+For features without a dedicated ID, follow the named row in the product
+roadmap. Evidence paths below start at the [evidence root](#landed-on-dev)
+before the slug. Use the staged Python tree for pytest and the product root
+for replay commands. Run CUDA clients in the [GPU job](../SKILL.md#fresh-fp64-comparison).
+
+- **Harmonic bond / angle** in [force fields](../../../../docs/roadmap/force-fields.md).
+  Run pytest `tests/test_evaluate_mirrors.py -k harmonic_bond` on CPU and CUDA.
+  For current dev, combine the output of `tools/lammps_oracle/pin_bond_harmonic.py`
+  and `tools/lammps_oracle/pin_bond_harmonic_mixed.py` in that order.
+  Replay all six dimers and both mixed chains through `Evaluate.run(frame)`
+  and `MD.run(frame, 0)` in LJ units. At coincidence retain the bond energy
+  and check the adjacent bond's force on the shared atom. The four-dimer
+  [timing replay](paired-md-timing.md) applies to its pinned revision.
+  See `cuda-bond-harmonic-coincident-zero-rest/final-7acc0098.jsonl`.
+- **SETTLE** · `md.settle-python`. On CPU, call
+  `fix = md.FixSettle(dt, OH, hh)`, then `fix.add_water(tag_O, tag_H1, tag_H2)`
+  for every water before `sim.set_observer(fix)`. Run
+  `python -u -B regressions/md/constraints/settle_python.py` and capture
+  complete JSON lines separately from log messages. Check positions and
+  velocities against 16 LAMMPS snapshots and check free translation.
+  CUDA coverage uses the native C++ observer. See
+  `settle-python-finish/verify-008920.jsonl`.
+- **Sodium spectra** · `dft.gpw.spectra`. Run
+  `python -B -m benchmarks.periodic.gpw_spectra python --group na-discrepancies`
+  and repeat with the native CPU client in place of the second `python`.
+  The group name identifies inputs. Require empty `matched_failures` even
+  for former misses. Compare analytic local GTH at 150 and 600 Ry with
+  CP2K 2026.2 at EPS_DEFAULT 1e-7. Only the separate 150 Ry grid-sampled
+  calculation checks the historical energy. See
+  `gpw-na-coarse-spectrum/merge-f753ba37-{python,native}.jsonl`.
+  These standalone checks cover CPU only.
+- **Natural populations** · `multiscale.npa`. Stay at the product root so the
+  clients can read `tools/pyscf_oracle/inputs/npa.json`. Follow
+  `regressions/scf/properties/npa/REFERENCE.md` to regenerate PySCF pins.
+  Set `D=regressions/scf/properties/npa` and capture `python "$D/client.py" cpu`
+  and `python "$D/client.py" cuda` separately. Run
+  `python "$D/check.py" pins.jsonl cpu.jsonl cuda.jsonl` with the paths
+  to those files in scratch storage. After
+  `hf.npa(frame)`, read `npa_population`, `npa_charge` and `npa_spin` from
+  `frame["atoms"]`. See `npa/verify-82e19048a.jsonl` for seven PySCF 2.15.1
+  cases and `npa/merge-f26b613d2.jsonl` for integration evidence.
+- **LibXC 7.2.2 analytic spin PBE endpoints** in [DFT](../../../../docs/roadmap/dft.md).
+  Run pytest `tests/test_xc.py` with CPU `xc.evaluate_xc` and CUDA
+  `xc.xc_pbe_spin_grid`. Select `endpoint=xc.PbeEndpoint.Libxc722Analytic`
+  explicitly. Follow `regressions/scf/xc_spin_domain/REFERENCE.md` to feed
+  `points.tsv` to `spin_probe` and `spin_cuda` and compare their output
+  with `compare.py`. Check both threshold modes and projected fields.
+  The default Native diagnostic differs at 44 of 56 points.
+  See `xc-spin-domain-derivatives/verify-3a693de38.jsonl`.
+- **RHF Hessian** · `hf.rhf.hessian`. Run pytest `tests/test_rhf_hessian.py`
+  for CPU `scf.RHFHessian(rhf).run(frame)`. Check the full Cartesian
+  matrix in Ha/Bohr², symmetry, translations and RI rejection. Use
+  `python -B -m benchmarks.compare.rhf_hessian --system water_chain8`
+  for the live PySCF comparison. See `rhf-hessian-python/verify-head.jsonl`.
+  This replay has no CUDA participant.
+- **Explicit PW FFT grid** in [DFT](../../../../docs/roadmap/dft.md).
+  Run `PYTHONPATH=".:$PYTHONPATH" python -B regressions/pw/fft-grid/check.py`
+  on CPU. Set `pw.fft_grid = (24, 28, 30)` in lattice-vector order before
+  evaluating forces or stress. Replay the same skew Si₂ QE input with
+  `ATV::cuda::pw::PW` in C++. Python `CudaPW` rejects restricted fixed
+  occupations. Changing smearing would change the comparison. See
+  `pw-fft-grid-proof/verify-8d5fae530.jsonl` for accuracy and the outstanding
+  CUDA slowdown.
