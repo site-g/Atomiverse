@@ -9,6 +9,9 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 38 replays](cpu-python.md#round-38-replays) for public CPU and CUDA
+clients, including the CUDA string class and LJ-PME arguments.
+
 See [round 36 replays](cpu-python.md#round-36-replays) for paired CUDA
 checks including RATTLE startup, CSVR, PPPM and Cartesian modes, plus
 CPU checks from tabulated bonds through CVS-EOM.
