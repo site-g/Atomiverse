@@ -31,7 +31,7 @@ If archived, read the member from `<slug>.tar.gz`.
 | hf-spin-python · `hf.spin_square` | Read `UHF.spin_square()` or `UKS.spin_square()` after convergence. Run pytest `tests/test_scf.py::TestSpinSquare`. The diagnostic uses the cached determinant. | PySCF 2.15.1, eight pins. See `confirm-08b018217.jsonl`. |
 | rks-tddft-python · `excited-states.rks-tddft` | Run `scf/tddft/rks-tddft.py` for `TDDFT(mf).run(n, channel)` after RKS. TDA changes the spectrum. | PySCF 2.15.1, PBE and B3LYP. See `confirm-0a4adaf6c.jsonl`. |
 | selected-ci-python · `post-hf.selected-ci.energy` | `SelectedCI(rhf, select_cutoff=..., ci_coeff_cutoff=...).run(frame)`. Follow `scf/selected-ci/REFERENCE.md` to feed native `SCI` records from `check.cpp` to `replay.py` on stdin. | PySCF 2.15.1, 18 cases. See `confirm-f119b376.jsonl`. |
-| widom-python · `sampling.widom.snapshot` | `Widom.sample(frame)` in `mc/metropolis/widom_snapshot.py`. Check exact attempt counts and the wrong-diameter control. | Analytic free volume, 500,000 trials. See `confirm-7cd19a805.jsonl`. |
+| [widom-python](#round-27-replays) · `sampling.widom.snapshot` | `Widom.sample(frame)` in `mc/metropolis/widom_snapshot.py`. Check exact attempt counts and the wrong-diameter control. | Analytic free volume, 500,000 trials. See `confirm-7cd19a805.jsonl`. |
 | damped-coulomb-python · `forcefield.coulomb.dsf`, `forcefield.coulomb.wolf` | `PairCoulDSF` and `PairCoulWolf` through Evaluate and zero-step MD. Run `forcefield/damped-coulomb/replay.py` once per driver as in [round 19](#round-19-replays). Preserve its tag-based bond remapping after sorting. | LAMMPS 20250722, 68 cases. See `confirm.jsonl`. |
 | charging-work-python · [electrode observables](../../../../docs/roadmap/electrodes.md) | No dedicated catalogue ID at `fcff6e792`. Attach `ChargingWork(electrode_types, potential_V)` with `set_evaluator`. Run pytest `tests/test_charging_work.py` for Evaluate and MD. | MetalWalls equation (6), three energies. See `confirmed.jsonl`. |
 | fr-cg-python · `optimization.fr-cg-python` | Use `Minimize.set_optimizer(CG(alpha, fixed_fletcher_reeves=True))` on a fixed cell. Run `minimizer/fr-cg/replay.py`. | OpenMM and analytic directions, ten records. See `confirm.jsonl`. |
@@ -181,7 +181,7 @@ and sampler across calls.
 | Slug and catalogue IDs | Public call and replay | Reference and evidence |
 | --- | --- | --- |
 | voronoi-volume-python · `electrodes.voronoi-volume-python` | Run pytest on the copied `tests/test_voronoi_volume.py`. Compare `VoronoiVolume().volumes(frame)` in input row order, including all six permutations of the unequal slabs. | FCC and slab volumes in `regressions/md/thomas-fermi/REFERENCE.md`, `verify-head21915.jsonl` |
-| electrode-charge-python · `electrodes.charge` | In `regressions/md/electrode-observables/`, pipe `python -B pin_electrode_charge.py` into `python -B check_electrode_charge.py` with pipefail. Attach `ElectrodeChargeObserver(order)` via `MD.set_observer` and run one step. Check all of `obs.total_charges` separately from the three metadata slots. | Four fixed-charge sums, `verify-5a379b2e.jsonl` |
+| [electrode-charge-python](#round-27-replays) · `electrodes.charge` | In `regressions/md/electrode-observables/`, pipe `python -B pin_electrode_charge.py` into `python -B check_electrode_charge.py` with pipefail. Attach `ElectrodeChargeObserver(order)` via `MD.set_observer` and run one step. Check all of `obs.total_charges` separately from the three metadata slots. | Four fixed-charge sums, `verify-5a379b2e.jsonl` |
 | hf-ghf-public · `hf.ghf.energy`, `hf.ghf.gradient` | Run the example in `docs/tutorial/methods/scf-ghf.md` and the five rows in `benchmarks/scf/bench_ghf.py`. After `scf.GHF.forces(frame)`, check the H₃ off-diagonal spin density. A collinear solution can converge too. | PySCF 2.15.1, `final/compare.jsonl` and `final/confirmation.jsonl` |
 | hf-clean · `hf.rhf.energy`, `hf.rhf.gradient`, `hf.uhf.energy`, `hf.uhf.gradient` | Follow the receipt procedure in `benchmarks/scf/README.md` for `python -m benchmarks.scf.hf_clean --build-receipt "$E/receipt.json" --out "$E/results"`. Use the extension from that build. Keep both O₂ starts and both ZnH₂ basis conventions. | PySCF 2.15.1, `final/accept.jsonl` and `final/receipt.json` |
 | npt-volume-proof · `mc-npt` | Run `python -B regressions/mc/metropolis/npt_volume.py` for `NptMC.run`, volume statistics and final energy. For bytewise pin regeneration match the archived Python version. The first replay used 3.12.3 against 3.12.16 and differed only in the version field. | Finite-N volume and width, `verify-68a134457-output` |
@@ -411,13 +411,6 @@ from the product root. Include that root on PYTHONPATH for scripts importing
 | `optimization.fr-cg-python` | For the [CPU CG replay](#landed-on-dev), append `--device cuda` to `regressions/minimizer/fr-cg/replay.py` to exercise both local drivers. Check the stationary case stops at iteration two with a budget of 2⁴⁰. | CPU and CUDA, ten OpenMM states. See `cuda-fr-cg-python/verify-ad8986674.jsonl`. |
 | `electrodes.dfield-vacuum`, `electrodes.dfield-feedback` | Run `regressions/md/electric-fields/check_dfield.py cuda` for both devices. Register `FixDfield` via `MD.set_evaluator`. Use unwrapped positions for crossings and match displacement-based neighbor rebuilds before timing. | CPU and CUDA, closed-form field pins. See `cuda-dfield/verify-11513a77.jsonl`. |
 
-**Handoff.** On `autodev/wall-reflect`, run `regressions/md/wall-reflect/replay.py`
-with `FixWallReflect` registered via `MD.set_observer`. Keep the reflecting axis
-open. Compare positions and velocities by tag. The 25 CPU snapshots matched
-LAMMPS 20250722 at `8171ffaab` in `wall-reflect/independent-8171.jsonl`.
-See `wall-reflect/recheck-6b6f6f0a3.jsonl` for the later Box documentation
-correction. Neither record establishes a dev landing or CUDA coverage.
-
 ## Round 23 replays
 
 Read CPU and CUDA state at the product revision via the [backend lookup](#backend-lookup).
@@ -622,3 +615,49 @@ start at the capability evidence root, directly under each slug without
   `debt-small-cleanup/verify-803344138.jsonl` for CPU and CUDA checks
   and LAMMPS comparisons. CUDA lacks a separate gradient threshold,
   so the 48-atom timing cannot establish matched convergence.
+
+## Round 27 replays
+
+Read each ID through the [backend lookup](#backend-lookup) on the product
+revision. Evidence paths below start at the [evidence root](#landed-on-dev)
+without `final/`. Run the paired commands in a GPU job with the CUDA extension.
+
+- **`dft.gpw.spectra`** — For CPU run
+  `python -B -m benchmarks.periodic.gpw_spectra python --group matched`.
+  The second `python` selects the public client. Replace it with the native
+  client path for C++. Build the method with `GpwDft.build(frame)` before
+  calling `compute(method, frame)` on `gpw.Bands` or `gpw.Dos`. Repeat with
+  `--group na-discrepancies` and inspect historical failures separately.
+  See `gpw-bands/v56-confirm.jsonl` for 17 matched CP2K 2026.2 cases and
+  four Na discrepancies. Neither replay covers CUDA spectra.
+- **Weighted Si, same ID** — Run
+  `python -B -m benchmarks.periodic.gpw_spectra python si-weighted si-moderate si-changed`
+  with `Dos.use_method_k_list = True`. Both CPU clients check 16 electrons
+  from weighted occupations and compare the finite window with the analytic
+  Gaussian integral. Retain the old window failure of 14.322650 against
+  [14.5, 17.5] alongside CP2K's 14.315915. See
+  `gpw-si-weighted-integral/verify.spectra.jsonl`.
+- **`md.wall-reflect`** — Run `python -B regressions/md/wall-reflect/replay.py`.
+  Register `FixWallReflect` via `MD.set_observer`. Keep the reflecting axis
+  nonperiodic even in periodic slabs. Compare positions and velocities by
+  tag. See `wall-reflect-finish/recheck-19100e8af.jsonl` for CPU coverage
+  against LAMMPS 20250722, including the omitted-wall control.
+- **`multiscale.qmmm-electrostatic`** — Run
+  `python -B regressions/multiscale/qmmm_electrostatic/compare.py` on CPU.
+  Supply `atoms.qm` and `atoms.charge`, attach the engine with
+  `QmmmElectrostatic.set_engine` and call
+  `Evaluate(units="metal").set_evaluator(term).run(frame)`. See
+  `qmmm-electrostatic-python/verify-59d4d9f4.jsonl` for OpenMM nuclear
+  coupling and PySCF embedded water gradients.
+- **`sampling.widom.snapshot`** — Run
+  `python -B regressions/mc/metropolis/widom_snapshot.py --cuda` to exercise
+  `Widom.sample(frame)` on CPU and CUDA. Check analytic hard-sphere free
+  volume and the shifted LJ pins from OpenMM. See
+  `cuda-widom-python/verify-1196e1137.jsonl`.
+- **`electrodes.charge`** — In `regressions/md/electrode-observables/` run
+  `(set -o pipefail && python -B pin_electrode_charge.py | python -B check_electrode_charge.py --device both)`.
+  Match `ElectrodeChargeObserver(order, device=device)` to the MD device.
+  Supply `atoms.type_id` and `atoms.charge`. Compare all totals and the
+  three-slot Frame prefix separately. The catalogue still omits CUDA at
+  the time of review. Both devices passed all four closed-form cases in
+  `cuda-electrode-charge-python/verify-281dd565c178fc373199eaf4eea6e3071e5871ee.jsonl`.
