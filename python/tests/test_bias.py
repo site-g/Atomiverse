@@ -29,7 +29,7 @@ def test_path_exports():
             importlib.import_module("atomiverse.bias")
 
 
-@pytest.fixture(params=["cpu", "cuda"] if hasattr(_cpp, "_CudaMD") else ["cpu"])
+@pytest.fixture(params=["cpu", "cuda"] if hasattr(_cpp, "_CudaHarmonicBias") else ["cpu"])
 def device(request):
     return request.param
 
@@ -74,7 +74,8 @@ def test_window_arguments():
 @needs("ATV_BUILD_PATH")
 def test_missing_tag(tagged, device):
     bias = av.HarmonicBias(av.DistanceCV(10, 18), 1, 0, device=device)
-    with pytest.raises(RuntimeError, match="missing tag|exactly once"):
+    diagnostic = "missing tag" if device == "cpu" else "exactly once"
+    with pytest.raises(RuntimeError, match=diagnostic):
         av.Evaluate(units="lj", device=device).set_evaluator(bias).run(tagged)
 
 
