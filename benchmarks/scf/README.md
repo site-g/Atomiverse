@@ -71,6 +71,18 @@ nonzero analytic-force tasks have separate rows. Inputs live in
 | ROHF | H2+ and O2 triplet, STO-3G and def2-SVP energy/forces | CPU automatic exact J/K; CUDA not implemented |
 | GHF | H2 collapse in STO-3G/def2-SVP; STO-3G forces on stretched H2 and noncollinear H3, with H3 energy and spin-mixing checks | Required native CPU automatic exact J/K; CUDA is an explicit gap |
 
+The UHF performance system `li_water30` places Li 4 Å before a chain of
+30 waters. Its neutral doublet has 215 STO-3G orbitals. The energy row uses
+a balanced MINAO guess, eight DIIS vectors, a 1e-12 Ha energy threshold
+and a 1e-8 gradient threshold. To include the individual CUDA graph kernels
+in a trace, run
+
+```bash
+nsys profile --cuda-graph-trace=node --trace=cuda --sample=none --cpuctxsw=none \
+  python -m benchmarks run --method uhf --tier performance --system li_water30 \
+  --threads 8 --repeats 3 --warmup 1 --out build/uhf-profile
+```
+
 GHF uses the same J/K engine for nonsymmetric spin-off-diagonal exchange.
 H3 uses the declared localized 120-degree Neel seed, constructed during each
 solve, and requires a noncollinear converged density as well as agreement with

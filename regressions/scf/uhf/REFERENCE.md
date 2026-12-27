@@ -58,7 +58,14 @@ Run `python regressions/scf/uhf/minao.py --cuda` with CUDA 12.4 or later.
 This checks the same PySCF limits on both public calls for the twelve
 balanced MINAO cases. The polarized Hcore control remains CPU-only.
 The dense STO-3G s/p path accepts H through O and at most 215 orbitals.
-It requires the built-in convergence criterion. For example, after preparing
+For real symmetric spin densities the CUDA Fock build contracts only
+i ≤ j. The Coulomb term is symmetric in i,j. In the exchange term
+Kσ(j,i) = Σkl (jk|il) Pσ(k,l), swapping k,l and exchanging integral
+pairs gives Kσ(i,j). Each thread writes both symmetric entries for both
+spins. This costs n² n(n+1)/2 density visits per iteration and retains
+the full k,l sum for every computed entry.
+
+The solver requires the built-in convergence criterion. For example, after preparing
 the OH Frame as in the replay, use
 
 ```python

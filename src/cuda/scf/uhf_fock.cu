@@ -113,34 +113,39 @@ __global__ void uhf_build_fock_kernel(prec_t* __restrict__ Fa,
                                       const prec_t* __restrict__ Pa,
                                       const prec_t* __restrict__ Pb,
                                       const prec_t* __restrict__ ERI, int n) {
-    const int total = n * n;
+    // Real spin densities are symmetric. Swapping k and l in K_ji and
+    // exchanging the ERI pairs gives K_ij. Contract one triangle for both
+    // spins, keeping i contiguous across lanes for the two ERI reads.
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const int j = blockIdx.y;
+    if (i > j)
+        return;
+    const int ij = i + j * n;
     const int n2 = n * n;
     const int n3 = n2 * n;
-    const int stride = static_cast<int>(blockDim.x * gridDim.x);
-    for (int ij = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-         ij < total; ij += stride) {
-        const int j = ij / n;
-        const int i = ij - j * n;
-        work_t jtot = work_t(0);
-        work_t ka = work_t(0);
-        work_t kb = work_t(0);
-        for (int l = 0; l < n; ++l) {
-            const int base_ij_l = i + j * n + l * n3;
-            for (int k = 0; k < n; ++k) {
-                const work_t pa = static_cast<work_t>(Pa[k + l * n]);
-                const work_t pb = static_cast<work_t>(Pb[k + l * n]);
-                const work_t eri_j =
-                    static_cast<work_t>(ERI[base_ij_l + k * n2]);
-                const work_t eri_k =
-                    static_cast<work_t>(ERI[i + k * n + j * n2 + l * n3]);
-                jtot += (pa + pb) * eri_j;
-                ka += pa * eri_k;
-                kb += pb * eri_k;
-            }
+    work_t jtot = work_t(0);
+    work_t ka = work_t(0);
+    work_t kb = work_t(0);
+    for (int l = 0; l < n; ++l) {
+        const int base_ij_l = ij + l * n3;
+        for (int k = 0; k < n; ++k) {
+            const work_t pa = static_cast<work_t>(Pa[k + l * n]);
+            const work_t pb = static_cast<work_t>(Pb[k + l * n]);
+            const work_t eri_j = static_cast<work_t>(ERI[base_ij_l + k * n2]);
+            const work_t eri_k =
+                static_cast<work_t>(ERI[i + k * n + j * n2 + l * n3]);
+            jtot += (pa + pb) * eri_j;
+            ka += pa * eri_k;
+            kb += pb * eri_k;
         }
-        const work_t h = static_cast<work_t>(H[ij]);
-        Fa[ij] = static_cast<prec_t>(h + jtot - ka);
-        Fb[ij] = static_cast<prec_t>(h + jtot - kb);
+    }
+    const work_t h = static_cast<work_t>(H[ij]);
+    Fa[ij] = static_cast<prec_t>(h + jtot - ka);
+    Fb[ij] = static_cast<prec_t>(h + jtot - kb);
+    if (i != j) {
+        const int ji = j + i * n;
+        Fa[ji] = Fa[ij];
+        Fb[ji] = Fb[ij];
     }
 }
 
@@ -419,8 +424,8 @@ void UHFFockDevice::step(const SolverContext& ctx, SCFWorkspace& ws,
     cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_HOST);
     const int n = ws.n;
     const int nn = n * n;
-    const int threads = cuda::kDefaultBlock;
-    const int blocks = cuda::grid_size(nn, threads);
+    constexpr int threads = 64;
+    const dim3 blocks(cuda::grid_size(n, threads), n);
     uhf_build_fock_kernel<<<blocks, threads, 0, stream>>>(
         ws.work, beta.work, ws.Hcore, ws.P, beta.P, ws.ERI, n);
 
