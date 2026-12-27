@@ -617,11 +617,17 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                 n_elec, den.stream(), true);
         this->status_.reset();
         this->metrics_ = ConvergenceMetrics{};
+        using FinalState = internal::DeviceBandSolver::FinalState;
+        const auto requested = require_convergence
+                                   ? FinalState::converged_derivatives
+                               : (forces_out || stress_out || force_target)
+                                   ? FinalState::derivatives
+                                   : FinalState::energy;
         solver.enqueue_fermi(den, spin_polarized ? 2 : 1, n_elec, degauss_ha,
                              vol_bohr, prob.ions.ew_total, tol, limit,
                              frozen ? frozen->scf_destination() : nullptr,
                              smearing, n_alpha, prob.mesh.kg.weights,
-                             predictor.get(), require_convergence);
+                             predictor.get(), requested);
         if (!frozen)
             publish_scf(solver.retrieve_fermi());
     } else if (spin_polarized && use_smear) {

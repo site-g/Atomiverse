@@ -1508,10 +1508,11 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
                                      electronic::Smearing filling, int alpha,
                                      std::span<const double> weights,
                                      DeviceDensity* predictor,
-                                     bool require_convergence) {
+                                     FinalState requested) {
 #if CUDART_VERSION >= 12040
     if (budget < 1 || weights.size() != std::size_t(n_kpts_)
         || density.stream() != stream_ || d_levels_
+        || (destination && requested == FinalState::energy)
         || (channels != 1 && channels != 2) || ritz_spins_ < channels)
         throw std::invalid_argument("invalid PW smearing graph binding");
     bind_kpoint(0);
@@ -1611,6 +1612,12 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
     finish_iteration<<<1, 1, 0, stream_>>>(state, terms, ewald, tolerance,
                                            budget, tolerance_, adaptive, outer);
     end_capture();
+    // finish_iteration already wrote the free energy. In particular, the
+    // twelve independent strain solves consume no final potential or bands.
+    if (requested == FinalState::energy) {
+        launch_fermi();
+        return;
+    }
     // A large mesh can saturate the host launch queue even within a
     // straight-line graph. Keep the complete derivative tail in one
     // conditional body, dispatched by the device after the SCF loop.
@@ -1618,6 +1625,8 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
     ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
         &accepted, run_, 0, cudaGraphCondAssignDefault));
     begin_capture(run_, loop);
+    const bool require_convergence =
+        requested == FinalState::converged_derivatives;
     admit_derivatives<<<1, 1, 0, stream_>>>(state, require_convergence,
                                             accepted);
     cudaStreamCaptureStatus status;
@@ -1706,6 +1715,8 @@ void DeviceBandSolver::append_sweep(cudaGraph_t graph) {
 }
 
 void DeviceBandSolver::launch_fermi() {
+    if (!run_ || scf_graph_)
+        throw std::logic_error("no pending PW graph to launch");
     if (capturing_)
         end_capture();
     // Retain both graphs through retrieval. Destroying an executing

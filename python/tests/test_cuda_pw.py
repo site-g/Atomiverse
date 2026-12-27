@@ -46,11 +46,13 @@ def test_cuda_pw_run_and_derivatives():
         solver.tol = 1e-9
         result = solver.run(frame)
         assert isinstance(result, PWResult) and result.converged
+        energy = result.energy
         forces = solver.forces(frame)
         stress = solver.stress(frame)
         assert solver.last_result.converged
         assert forces.shape == (2, 3) and stress.shape == (6,)
-        values.append(np.r_[result.energy, forces.ravel(), stress])
+        assert solver.last_result.energy == pytest.approx(energy, rel=1e-9, abs=0)
+        values.append(np.r_[energy, forces.ravel(), stress])
     np.testing.assert_allclose(values[1], values[0], rtol=1e-9, atol=0)
 
 
