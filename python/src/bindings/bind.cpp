@@ -83,6 +83,9 @@ void bind_fem(nb::module_& m);
 #endif
 #ifdef ATV_HAS_PW
 void bind_pw(nb::module_& m);
+#if defined(ATV_HAS_CUDA) && !defined(ATV_GPU_HIP)
+void bind_cuda_pw(nb::module_& m);
+#endif
 #endif
 #ifdef ATV_HAS_SEMIEMPIRICAL
 void bind_semiempirical(nb::module_& m);
@@ -435,6 +438,9 @@ NB_MODULE(_atomiverse, m) {
 #endif
 #ifdef ATV_HAS_PW
     bind_pw(m);
+#if defined(ATV_HAS_CUDA) && !defined(ATV_GPU_HIP)
+    bind_cuda_pw(m);
+#endif
 #endif
 #ifdef ATV_HAS_SEMIEMPIRICAL
     bind_semiempirical(m);

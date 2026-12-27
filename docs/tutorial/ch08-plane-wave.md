@@ -356,3 +356,43 @@ the end-to-end validation cases (and standing benchmarks when present).
 ## Questions for reflection
 
 Which approximation changes when only the k mesh is refined? Why can a large periodic box still differ from a genuinely isolated electrostatic calculation?
+
+## Standalone plane waves in Python
+
+With PW and CUDA enabled, use `atomiverse.pw.CudaPW` for a periodic
+single-point calculation. This example uses a silicon pair in a 6 Å box,
+a scalar norm-conserving GTH potential and first-order Methfessel–Paxton
+smearing. Use `PW` with the same arguments to run the CPU calculation.
+
+```python
+import molpy
+import numpy as np
+from atomiverse.pw import CudaPW, GthPseudopotential
+
+potential = GthPseudopotential(14, "GTH-PBE-q4")
+frame = molpy.Frame()
+frame.meta["units_style"] = "electronic"
+frame.box = molpy.Box.cube(6.)
+atoms = molpy.Block()
+for axis, end in zip("xyz", (3.8, 3.2, 3.0)):
+    atoms.insert(axis, np.array([2., end]))
+atoms.insert("atomic_number", np.full(2, 14, dtype=np.uint32))
+atoms.insert("mass", np.full(2, 28.0855))
+frame["atoms"] = atoms
+solver = CudaPW(potentials=[potential], ecut_ry=12., k_mesh=1, xc="PBE")
+solver.smearing = "methfessel_paxton"
+solver.extra_bands = 2
+solver.max_iter = 200
+solver.mix_beta = .2
+solver.tol = 1e-9
+result = solver.run(frame)
+if result.converged:
+    print(result.energy, "Ry")
+    print(solver.forces(frame), "eV/Å")
+    print(solver.stress(frame), "eV/Å³")
+```
+
+The stress components are ordered xx, yy, zz, xy, xz, yz. Positive
+diagonal entries indicate compression. The standalone calls return after
+retrieving their results. Use the same geometry and settings for consecutive
+force and stress calls so the solver can reuse the converged state.
