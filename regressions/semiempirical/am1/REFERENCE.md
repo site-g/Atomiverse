@@ -947,3 +947,8 @@ For each geometry the CUDA path stores the 10 × 10 two-center integral
 tile for each distinct atom pair once. Both restricted SCF and the force
 response reuse these density-independent values, as the spin solver already
 does. This uses 100 doubles per pair up to the standalone ion orbital limit.
+A restricted ion fits a single sorted cuSOLVER Jacobi pivot. Its lowest
+occupied eigenvectors span the same subspace used for the CPU projector
+and its virtual eigenvectors supply the force response. This dense solve
+costs O(n³) for n orbitals and stays within the 32-orbital limit for
+device-only Jacobi sweeps.

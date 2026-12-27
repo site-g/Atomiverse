@@ -142,7 +142,7 @@ struct NddoWorkspace {
     void record_energy(double energy);
     void stage(cudaStream_t stream);
 #ifndef ATV_GPU_HIP
-    void setup_solver();
+    void setup_solver(bool standalone_ion = false);
     void diagonalize_restricted(cudaStream_t stream);
     void setup_observers(const Plan<cuda::Component>& plan, int cap);
     // A completed submission exposes its mapped record to Check components.

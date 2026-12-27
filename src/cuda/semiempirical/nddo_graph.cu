@@ -353,9 +353,9 @@ __global__ void gather_vectors(BlockJacobi b, int n, double* c,
 
 } // namespace
 
-void NddoWorkspace::setup_solver() {
+void NddoWorkspace::setup_solver(bool standalone_ion) {
     std::size_t total = 0;
-    if (n <= capture_limit) {
+    if (!standalone_ion && n <= capture_limit) {
         check_solver(cusolverDnCreateParams(&solver_params));
         std::size_t host_bytes = 0;
         check_solver(cusolverDnXsyevBatched_bufferSize(
@@ -370,21 +370,28 @@ void NddoWorkspace::setup_solver() {
         // A pivot fits the small-matrix Jacobi solver. Keep its columns
         // sorted so the lower block receives the lower half of the spectrum.
         static_assert(width <= 32);
-        const int batches = (n + width - 1) / width;
+        // The entire restricted ion fits a single sorted Jacobi pivot.
+        // Above one warp syevj can synchronize to read back the norm.
+        static_assert(kMaxUhfOrbitals <= width);
+        const int order = standalone_ion ? n : width;
+        const int batches = (n + order - 1) / order;
         check_solver(cusolverDnCreateSyevjInfo(&pivot_params));
         check_solver(cusolverDnXsyevjSetSortEig(pivot_params, 1));
         int work_size = 0;
         check_solver(cusolverDnDsyevjBatched_bufferSize(
-            solver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER, width, c,
-            width, eigenvalues, &work_size, pivot_params, batches));
+            solver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER, order, c,
+            order, eigenvalues, &work_size, pivot_params, batches));
         eigen_bytes = sizeof(double) * work_size;
-        total =
-            BlockJacobi::blas_offset(n, eigen_bytes) + BlockJacobi::blas_bytes;
-        cudaStream_t stream;
-        check_blas(cublasGetStream(blas, &stream));
-        initialize_basis<<<dim3(grid_size(n), n), kDefaultBlock, 0, stream>>>(
-            n, c);
-        ATV_CUDA_CHECK(cudaGetLastError());
+        total = eigen_bytes;
+        if (!standalone_ion) {
+            total = BlockJacobi::blas_offset(n, eigen_bytes)
+                    + BlockJacobi::blas_bytes;
+            cudaStream_t stream;
+            check_blas(cublasGetStream(blas, &stream));
+            initialize_basis<<<dim3(grid_size(n), n), kDefaultBlock, 0,
+                               stream>>>(n, c);
+            ATV_CUDA_CHECK(cudaGetLastError());
+        }
     }
     if (total)
         ATV_CUDA_CHECK(device_malloc(&eigen_work, total));
@@ -394,6 +401,14 @@ void NddoWorkspace::diagonalize_restricted(cudaStream_t stream) {
     if (n <= capture_limit) {
         ATV_CUDA_CHECK(cudaMemcpyAsync(c, f, sizeof(double) * n * n,
                                        cudaMemcpyDeviceToDevice, stream));
+        if (pivot_params) {
+            check_solver(cusolverDnDsyevjBatched(
+                solver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER, n, c,
+                n, eigenvalues, eigen_work,
+                static_cast<int>(eigen_bytes / sizeof(double)),
+                &metrics->eigen_info, pivot_params, 1));
+            return;
+        }
         check_solver(cusolverDnXsyevBatched(
             solver, solver_params, CUSOLVER_EIG_MODE_VECTOR,
             CUBLAS_FILL_MODE_LOWER, n, CUDA_R_64F, c, n, CUDA_R_64F,
