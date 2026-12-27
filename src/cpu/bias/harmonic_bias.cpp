@@ -74,11 +74,16 @@ void HarmonicBias::launch_impl(const LaunchContext& ctx) {
     const bool stress = (!dense || rmsd_) && ctx.stress_requested;
     const bool need_gradient = force || stress;
     Block* block = nullptr;
-    internal::Tuple tuple{};
+    const auto tuple = [&]() -> internal::Tuple {
+        if constexpr (dense)
+            return {};
+        else {
+            block = &f.block(kAtom_x.block);
+            return internal::BuiltinCV::evaluate<CV>(*cv_, f, need_gradient,
+                                                     *block);
+        }
+    }();
     if constexpr (!dense) {
-        block = &f.block(kAtom_x.block);
-        tuple =
-            internal::BuiltinCV::evaluate<CV>(*cv_, f, need_gradient, *block);
         last_cv_ = tuple.geometry.value;
     } else {
         if (need_gradient && grad_.size() < 3ULL * f.nlocal())
