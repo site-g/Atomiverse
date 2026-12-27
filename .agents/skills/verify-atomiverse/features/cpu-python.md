@@ -40,7 +40,7 @@ If archived, read the member from `<slug>.tar.gz`.
 | wb97m-python · `dft.rks.energy`, `dft.rks.gradient`, `dft.uks.energy`, `dft.uks.gradient` | Set `xc="WB97M"` on molecular RKS or UKS and call `run(frame)` and `forces(frame)`. Select the `wb97m.def2tzvppd` rows in `benchmarks/scf/bench_rks.py` and `bench_uks.py` from the product root. Exclude VV10 and dispersion. | PySCF 2.15.1, water and peroxide with their cations. See `confirm-c0ee24d1a.jsonl`. |
 | pimd · `md.pimd` | Run `path/pimd/check_harmonic.py` for `atomiverse.path.Pimd.run(frame, 2)`. Use equal masses and free or harmonic motion. | Four closed forms, 4,096 draws each. See `confirm.jsonl`. |
 | resp · `resp` | Run `scf/properties/resp/replay.py` for `atomiverse.scf.RESPCharges.fit_potential`. Supply the archived ESP samples and match the hydrogen exemption. | AmberTools 26.0, six single-stage fits. See `confirm-a45d2d2c.jsonl`. |
-| virtual-sites-force-order · `md.virtual-sites` | Run `md/virtual-sites-force-order/replay.py`. Register `VirtualSites` with `MD.set_observer`, the field with `on("post_force").add` and the wall as an observer. Check parent forces after redistribution. | LAMMPS 20250722 and virtual work in `confirm.jsonl`. The catalogue's CUDA snapshots cover site mechanics only. |
+| virtual-sites-force-order · `md.virtual-sites` | Run `md/virtual-sites-force-order/replay.py`. Register `VirtualSites` with `MD.set_observer`, the field with `on("post_force").add` and the wall as an observer. Check parent forces after redistribution. | LAMMPS 20250722 and virtual work in `confirm.jsonl`. See [round 29](#round-29-replays) for paired field and wall checks. |
 | gb-obc2-python · `multiscale.gb-obc2` | From `multiscale/gb_obc2/`, run `python3 -B compare.py ./evaluate_python.py` with the staged interpreter first on PATH. The executable reads the comparator's stdin and uses `Evaluate(units="real").set_evaluator(gb)` with `GbObc2`. | OpenMM Reference, 13 systems and three energy channels in `confirm.jsonl`. See [round 21](#round-21-replays) for CUDA Python. |
 | qeq-population · `multiscale.qeq-population` | Run `multiscale/qeq_population/check.py`. Set each force-field type with `QEq.set_type`, then call `run(frame, units="metal")` at fixed geometry. Check total charge and constrained energy. | Analytic pairs and LAMMPS 20250722 step zero in `confirm-2469ebdf2.jsonl`. |
 | angle-charmm · `forcefield.angle-charmm` | Run `forcefield/angle-charmm/proof.py`. Pass radians and the Urey–Bradley spring and distance arrays to `atomiverse.potentials.angle.Charmm`. Use Evaluate and zero-step MD. | Nine LAMMPS 20250722 cases and the omitted-spring control in `confirm-7ff371f91.jsonl`. |
@@ -707,3 +707,45 @@ without `final/`. Run the paired commands in a GPU job with the CUDA extension.
   three-slot Frame prefix separately. The catalogue still omits CUDA at
   the time of review. Both devices passed all four closed-form cases in
   `cuda-electrode-charge-python/verify-281dd565c178fc373199eaf4eea6e3071e5871ee.jsonl`.
+
+## Round 29 replays
+
+Use the [backend lookup](#backend-lookup) for each ID at the product revision.
+The paths below start at the [evidence root](#landed-on-dev) without `final/`.
+They identify the public calls verified at landing.
+
+- **`sampling.metadynamics.1d`** — Run
+  `python -B regressions/sampling/metadynamics/replay_1d.py`. Attach
+  `Metadynamics1D` with `md.set_evaluator(bias)` and reuse the MD instance
+  across `md.run(frame, 1)` calls to preserve hill history. The CPU replay
+  checks 22 closed-form samples in `metadynamics-1d/verify-166340e.jsonl`.
+- **`dft.pw.periodic`** — With QE 7.6 on PATH and PW enabled, run
+  `OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 python -B -m benchmarks.periodic.pw_python`.
+  The client checks explicit grids and compares `PW.run(frame)`, `forces(frame)`
+  and `stress(frame)` against QE. Use `--bulk 16` or `--bulk 32` for silicon.
+  `pw-periodic-python/verify-d5fb29ed0.jsonl` covers CPU Python. The CUDA
+  catalogue entry covers the native method.
+- **`md.virtual-sites`** — Run
+  `python -B regressions/md/virtual-sites-force-order/replay.py` on CPU.
+  Add `--cuda` in the FP64 GPU job to compare both devices. Check parent
+  forces and virials after field and wall loads, including combined loads
+  across continuation. See the LAMMPS 20250722 comparisons in
+  `cuda-virtual-sites-force-order/verified-10d0efc08.jsonl`.
+- **`excited-states.rhf.tda-nac`** — Run
+  `python -B regressions/scf/tddft/tda-nac/check.py`. Use `TDA(mf)` after
+  RHF. Reversing the state indices negates the phase-aligned
+  `nac_vectors(frame, i, j)` and preserves `nac_strength(frame, i, j)`.
+  See six CPU PySCF 2.15.1 comparisons in `tda-nac/head-aa0ce446.jsonl`.
+- **`cell-triclinic`** — Run
+  `python -B regressions/forcefield/mic-structural-zero/check.py` in metal
+  units. Check exact zero normal force before and after shear through CPU
+  `Evaluate` and `Minimize` with `TriclinicCellRelax`. Equal-length images
+  need no particular sign. See the harmonic bond row in
+  `docs/roadmap/force-fields.md` for the force scope and
+  `mic-structural-zero/234312db/check.log` for the CPU OpenMM replay.
+- **`excited-states.adc2` and `excited-states.adc2x`** — Run
+  `python -B regressions/scf/adc/ee_adc2.py` for CPU `ADC(rhf).adc2(n_states=n)` and
+  `adc2x(n_states=n)`. Compare higher roots with the pair-symmetric PySCF singlet
+  spectrum. An unprojected search can return a different root order.
+  `ee-adc-python/verify-16d904310.jsonl` covers requests for 1 through 32
+  states. Campaign migration is separate from this archived CPU replay.

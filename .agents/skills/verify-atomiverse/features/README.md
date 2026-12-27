@@ -9,6 +9,10 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 29 replays](cpu-python.md#round-29-replays) for metadynamics,
+periodic PW, virtual-site force ordering, TDA derivative couplings,
+triclinic minimum images and neutral ADC.
+
 See [round 28 replays](cpu-python.md#round-28-replays) for umbrella windows,
 ESP fits, soft-core perturbations, potential profiles, Mulliken populations,
 FIRE trajectories and periodic TS dispersion.
