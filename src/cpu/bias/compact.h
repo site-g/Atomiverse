@@ -8,7 +8,7 @@
 #include <typeinfo>
 #include <vector>
 
-#include "../../core/bias/geometry.h"
+#include "../../core/bias/internal/geometry_filter.h"
 #include "atomiverse/cpu/bias/angle_cv.h"
 #include "atomiverse/cpu/bias/dihedral_cv.h"
 #include "atomiverse/cpu/bias/distance_cv.h"
@@ -16,47 +16,12 @@
 
 namespace ATV::cpu::bias::internal {
 
-// Nonoverlapping components, least significant first.
-template <int Capacity>
-struct Expansion {
-    double parts[Capacity];
-    int size = 0;
-
-    void add(double x) {
-        int kept = 0;
-        for (int i = 0; i < size; ++i) {
-            // Knuth TwoSum, growing from the least significant part.
-            const double y = parts[i], sum = x + y;
-            const double v = sum - x;
-            const double error = (x - (sum - v)) + (y - v);
-            if (error != 0)
-                parts[kept++] = error;
-            x = sum;
-        }
-        if (x != 0)
-            parts[kept++] = x;
-        size = kept;
-    }
-
-    void add_product(double x, double y) {
-        const double high = x * y;
-        add(std::fma(x, y, -high));
-        add(high);
-    }
-
-    double leading() const { return size ? parts[size - 1] : 0.0; }
-};
-
-// Two endpoints and three split products per component.
-using ExactBond = Expansion<8>[3];
-
-struct GeometryFilter {
+struct Lattice {
     const Box& box;
-
     // Recover the image selected by min_image. Rounding the raw fractional
     // bond instead would change the selected image in skew cells.
-    void expand(const double* from, const double* to, const double* bond,
-                ExactBond& exact) const {
+    void operator()(const double* from, const double* to, const double* bond,
+                    ATV::bias::internal::ExactBond& exact) const {
         Vec3 shift{};
         for (int d = 0; d < 3; ++d)
             shift[d] = (to[d] - from[d]) - bond[d];
@@ -70,91 +35,6 @@ struct GeometryFilter {
                     exact[d].add_product(n, box.cell()(d, j));
             }
         }
-    }
-
-    // Translation can cancel most of a bond, so include the pre-image scale.
-    static double scale(const double* from, const double* to,
-                        const double* bond) {
-        double length = 0;
-        for (int d = 0; d < 3; ++d)
-            length += std::abs(to[d] - from[d]) + std::abs(bond[d]);
-        return length;
-    }
-
-    static constexpr double roundoff =
-        16 * std::numeric_limits<double>::epsilon();
-
-    double angle_normal(const double r[][3], const double* a, const double* b,
-                        double* n) const {
-        for (int d = 0; d < 3; ++d) {
-            const int j = (d + 1) % 3, k = (d + 2) % 3;
-            const double product = a[k] * b[j];
-            n[d] =
-                std::fma(a[j], b[k], -product) + std::fma(-a[k], b[j], product);
-        }
-        const double area = std::sqrt(ATV::bias::internal::dot(n, n));
-        if (area > roundoff * scale(r[1], r[0], a) * scale(r[1], r[2], b))
-            return area;
-
-        // Reconstruct both legs before normalizing. Even the sign of a
-        // determinant can be lost in the endpoint subtractions.
-        ExactBond u, v;
-        expand(r[1], r[0], a, u);
-        expand(r[1], r[2], b, v);
-        for (int d = 0; d < 3; ++d) {
-            Expansion<256> sum; // two 8 by 8 products, split into two parts
-            for (int sign : {1, -1}) {
-                const auto& x = u[(d + 3 + sign) % 3];
-                const auto& y = v[(d + 3 - sign) % 3];
-                for (int i = 0; i < x.size; ++i)
-                    for (int j = 0; j < y.size; ++j)
-                        sum.add_product(sign * x.parts[i], y.parts[j]);
-            }
-            n[d] = sum.leading();
-        }
-        return std::hypot(n[0], n[1], n[2]);
-    }
-
-    double expanded_triple(const double r[][3],
-                           const double bonds[3][3]) const {
-        ExactBond exact[3];
-        for (int i = 0; i < 3; ++i)
-            expand(r[i], r[i + 1], bonds[i], exact[i]);
-        // Each nonzero component occupies at least one distinct binary64
-        // bit position, from the smallest subnormal through the largest power.
-        Expansion<2098> sum;
-        auto product = [&](double x, double y, double z) {
-            const double xy = x * y;
-            for (double factor : {std::fma(x, y, -xy), xy}) {
-                sum.add_product(factor, z);
-            }
-        };
-        for (int i = 0; i < 3; ++i) {
-            for (int sign : {1, -1}) {
-                const auto& a = exact[0][i];
-                const auto& b = exact[1][(i + 3 + sign) % 3];
-                const auto& c = exact[2][(i + 3 - sign) % 3];
-                for (int x = 0; x < a.size; ++x)
-                    for (int y = 0; y < b.size; ++y)
-                        for (int z = 0; z < c.size; ++z)
-                            product(sign * a.parts[x], b.parts[y], c.parts[z]);
-            }
-        }
-        return sum.leading();
-    }
-
-    double torsion_sine(const dihedral_geom::Geometry& t,
-                        const double r[][3]) const {
-        const double bonds[3][3] = {{t.b1x, t.b1y, t.b1z},
-                                    {t.b2x, t.b2y, t.b2z},
-                                    {t.b3x, t.b3y, t.b3z}};
-        double triple = t.b1x * t.n2x + t.b1y * t.n2y + t.b1z * t.n2z;
-        double bound = roundoff;
-        for (int i = 0; i < 3; ++i)
-            bound *= scale(r[i], r[i + 1], bonds[i]);
-        if (std::abs(triple) <= bound)
-            triple = expanded_triple(r, bonds);
-        return triple * t.b2_len * t.n1_inv * t.n2_inv;
     }
 };
 
@@ -282,7 +162,8 @@ compact(const Frame& frame, const TagInt (&tags)[N], int (&rows)[N],
             [&](double& dx, double& dy, double& dz) {
                 frame.box.min_image(dx, dy, dz);
             },
-            derivatives, result.geometry, GeometryFilter{frame.box}))
+            derivatives, result.geometry,
+            ATV::bias::internal::GeometryFilter{Lattice{frame.box}}))
         throw std::runtime_error(
             N == 2   ? "DistanceCV: zero separation"
             : N == 3 ? "AngleCV: zero bond length"

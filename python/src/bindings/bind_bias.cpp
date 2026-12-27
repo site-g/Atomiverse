@@ -1,21 +1,9 @@
-#include <memory>
-#include <new>
-
-#include <nanobind/nanobind.h>
-
-#include "atomiverse/cpu/bias/angle_cv.h"
-#include "atomiverse/cpu/bias/dihedral_cv.h"
-#include "atomiverse/cpu/bias/distance_cv.h"
 #include "atomiverse/cpu/bias/harmonic_bias.h"
 #include "atomiverse/cpu/bias/metadynamics_1d.h"
+#include "bias_init.h"
 
 namespace nb = nanobind;
 using namespace ATV::cpu::bias;
-
-template <class Bias, class CV, class... Params>
-static void init_bias(Bias* self, const CV& cv, Params... params) {
-    new (self) Bias(std::make_unique<CV>(cv), params...);
-}
 
 void bind_bias(nb::module_& m) {
     using ATV::TagInt;
@@ -34,21 +22,8 @@ void bind_bias(nb::module_& m) {
         "trans gives +pi after minimum imaging.")
         .def(nb::init<TagInt, TagInt, TagInt, TagInt>(), "tag_i"_a, "tag_j"_a,
              "tag_k"_a, "tag_l"_a);
-    nb::class_<HarmonicBias, ATV::cpu::Component>(
-        m, "HarmonicBias",
-        "Own a copy of cv and add k*(cv-center)**2/2. Use positive k in run "
-        "energy per squared CV unit. Torsion differences are unwrapped.")
-        .def("__init__", &init_bias<HarmonicBias, DistanceCV, double, double>,
-             "cv"_a, "k"_a, "center"_a)
-        .def("__init__", &init_bias<HarmonicBias, AngleCV, double, double>,
-             "cv"_a, "k"_a, "center"_a)
-        .def("__init__", &init_bias<HarmonicBias, DihedralCV, double, double>,
-             "cv"_a, "k"_a, "center"_a)
-        .def("last_cv", &HarmonicBias::last_cv,
-             "Return the last coordinate in length units or radians.")
-        .def("last_bias_energy", &HarmonicBias::last_bias_energy,
-             "Return this window's last energy in run units.")
-        .def_prop_ro("device", [](const HarmonicBias&) { return "cpu"; });
+    bind_harmonic_bias<HarmonicBias, ATV::cpu::Component>(m, "HarmonicBias",
+                                                          "cpu");
     auto meta = nb::class_<Metadynamics1D, ATV::cpu::Component>(
         m, "Metadynamics1D",
         "Top-level MD only. Own a copy of cv. Deposit a Gaussian every pace "

@@ -206,109 +206,6 @@ HarmonicBias::HarmonicBias(std::unique_ptr<cpu::bias::RmsdCV> cv, double k,
         throw std::invalid_argument("HarmonicBias: k must be > 0");
 }
 
-namespace internal {
-struct Record {
-    TagInt tags[4]{};
-    int rows[4]{-1, -1, -1, -1};
-    int count;
-    double k, center;
-    double cv = 0, energy = 0;
-    enum { ok, invalid_tag, undefined_cv } error = ok;
-};
-} // namespace internal
-namespace {
-using internal::Record;
-
-// One block owns the mapping. Only a cache miss walks the owned tag column.
-// A second hit on the same slot marks the tuple ambiguous.
-__device__ bool resolve(Record& rec, const std::int64_t* tags, int n) {
-    const int lane = threadIdx.x;
-    bool miss = false;
-    if (lane < rec.count) {
-        const int row = rec.rows[lane];
-        miss = row < 0 || row >= n || tags[row] != rec.tags[lane];
-    }
-    if (!__syncthreads_or(miss))
-        return true;
-    __shared__ int found[4];
-    if (lane < rec.count)
-        found[lane] = -1;
-    __syncthreads();
-    bool duplicate = false;
-    for (int row = lane; row < n; row += blockDim.x)
-        for (int i = 0; i < rec.count; ++i)
-            if (tags[row] == rec.tags[i] && atomicCAS(found + i, -1, row) != -1)
-                duplicate = true;
-    __syncthreads();
-    if (__syncthreads_or(duplicate || (lane < rec.count && found[lane] < 0))) {
-        if (lane == 0)
-            rec.error = Record::invalid_tag;
-        return false;
-    }
-    if (lane < rec.count)
-        rec.rows[lane] = found[lane];
-    __syncthreads();
-    return true;
-}
-
-__global__ void setup(Record* out, Record initial, const std::int64_t* tags,
-                      int n) {
-    if (!threadIdx.x)
-        *out = initial;
-    __syncthreads();
-    resolve(*out, tags, n);
-}
-
-template <int N>
-__global__ void restrain(Record* state, Frame::Atoms a, int n, Box box_arg,
-                         ForceFault* fault, bool forces, acc_t* energy,
-                         acc_t* stress) {
-    auto& rec = *state;
-    if (rec.error != Record::ok || !resolve(rec, a.tag, n) || threadIdx.x)
-        return;
-    double r[N][3];
-#pragma unroll
-    for (int i = 0; i < N; ++i) {
-        const int row = rec.rows[i];
-        r[i][0] = load_position(a.x, a.x_corr, row);
-        r[i][1] = load_position(a.y, a.y_corr, row);
-        r[i][2] = load_position(a.z, a.z_corr, row);
-    }
-    const auto box = box_arg.current().as<double>();
-    ATV::bias::internal::Geometry g{};
-    if (!ATV::bias::internal::evaluate(
-            r,
-            [&box](double& x, double& y, double& z) { box.min_image(x, y, z); },
-            forces || stress, g)
-        || !isfinite(g.value)) {
-        rec.error = Record::undefined_cv;
-        return;
-    }
-    const double d = g.value - rec.center, scale = -rec.k * d;
-    rec.cv = g.value;
-    rec.energy = 0.5 * rec.k * d * d;
-    DeferredForceAdds<12> adds;
-    if (forces) {
-#pragma unroll
-        for (int i = 0; i < N; ++i) {
-            const auto* grad = g.gradient[i];
-            adds.add(3 * i, a.fx, rec.rows[i], scale * grad[0], fault);
-            adds.add(3 * i + 1, a.fy, rec.rows[i], scale * grad[1], fault);
-            adds.add(3 * i + 2, a.fz, rec.rows[i], scale * grad[2], fault);
-        }
-    }
-    if (energy)
-        atomicAdd(energy, acc_t(rec.energy));
-    if (stress) {
-        double v[6]{};
-        g.virial(N, scale, v);
-        for (int i = 0; i < 6; ++i)
-            atomicAdd(stress + i, acc_t(v[i]));
-    }
-    adds.check(fault);
-}
-} // namespace
-
 HarmonicBias::HarmonicBias(std::unique_ptr<cpu::bias::CollectiveVariable> cv,
                            double k, double center)
     : k_(k), center_(center) {
@@ -361,18 +258,9 @@ void HarmonicBias::build(const BuildContext& ctx) {
         }
         return;
     }
-    Record initial{};
-    std::copy_n(tags_, count_, initial.tags);
-    initial.count = count_;
-    initial.k = k_;
-    initial.center = center_;
-    ATV_CUDA_CHECK(device_malloc(&record_, sizeof(Record)));
-    const auto stream = static_cast<cudaStream_t>(ctx.runtime.stream);
-    setup<<<1, kDefaultBlock, 0, stream>>>(
-        record_, initial, ctx.frame.atoms.tag, ctx.frame.n_local());
-    ATV_CUDA_CHECK(cudaGetLastError());
-    ATV_CUDA_CHECK(cudaStreamSynchronize(stream));
-    on_retrieve(ctx);
+    if (tuple_.empty())
+        tuple_.append(*this);
+    tuple_.build(ctx);
 }
 
 void HarmonicBias::resolve_rows(const BuildContext& ctx) {
@@ -386,7 +274,8 @@ void HarmonicBias::resolve_rows(const BuildContext& ctx) {
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 
-void HarmonicBias::invalidate_inputs(InputChange, const BuildContext& ctx) {
+void HarmonicBias::invalidate_inputs(InputChange change,
+                                     const BuildContext& ctx) {
     if (cv_) {
         const auto stream = static_cast<cudaStream_t>(ctx.runtime.stream);
         ATV_CUDA_CHECK(cudaMemsetAsync(data_ + 2, 0, sizeof(double), stream));
@@ -395,10 +284,7 @@ void HarmonicBias::invalidate_inputs(InputChange, const BuildContext& ctx) {
             cudaMemsetAsync(rows_, -1, count_ * sizeof(int), stream));
         return;
     }
-    // Keep failures sticky until the driver refreshes the input frame.
-    ATV_CUDA_CHECK(
-        cudaMemsetAsync(&record_->error, 0, sizeof(record_->error),
-                        static_cast<cudaStream_t>(ctx.runtime.stream)));
+    tuple_.invalidate_inputs(change, ctx);
 }
 
 void HarmonicBias::launch(const LaunchContext& ctx) {
@@ -416,25 +302,10 @@ void HarmonicBias::launch(const LaunchContext& ctx) {
         ATV_CUDA_CHECK(cudaGetLastError());
         return;
     }
-    auto& f = ctx.frame;
-    const auto stream = static_cast<cudaStream_t>(ctx.runtime.stream);
-    auto submit = [&]<int N>() {
-        restrain<N><<<1, kDefaultBlock, 0, stream>>>(
-            record_, f.atoms, f.n_local(), ctx.runtime.host_box, f.force_fault,
-            ctx.forces_requested,
-            ctx.energy_requested ? &f.scalars->energy : nullptr,
-            ctx.stress_requested ? &f.scalars->stress[0] : nullptr);
-    };
-    if (count_ == 2)
-        submit.operator()<2>();
-    else if (count_ == 3)
-        submit.operator()<3>();
-    else
-        submit.operator()<4>();
-    ATV_CUDA_CHECK(cudaGetLastError());
+    tuple_.launch(ctx);
 }
 
-void HarmonicBias::on_retrieve(const BuildContext&) {
+void HarmonicBias::on_retrieve(const BuildContext& ctx) {
     if (cv_) {
         double result[3];
         ATV_CUDA_CHECK(
@@ -449,26 +320,16 @@ void HarmonicBias::on_retrieve(const BuildContext&) {
         last_u_ = result[1];
         return;
     }
-    Record host{};
-    ATV_CUDA_CHECK(
-        cudaMemcpy(&host, record_, sizeof(host), cudaMemcpyDeviceToHost));
-    if (host.error == Record::invalid_tag)
-        throw std::runtime_error(
-            "HarmonicBias: provide each selected tag exactly once locally");
-    if (host.error == Record::undefined_cv)
-        throw std::runtime_error("HarmonicBias: undefined CV geometry");
-    last_cv_ = host.cv;
-    last_u_ = host.energy;
+    tuple_.on_retrieve(ctx);
 }
 
-void HarmonicBias::destroy(const DestroyContext&) {
+void HarmonicBias::destroy(const DestroyContext& ctx) {
     if (cv_) {
         ATV_CUDA_CHECK(cudaFree(std::exchange(sorted_, nullptr)));
         ATV_CUDA_CHECK(cudaFree(std::exchange(rows_, nullptr)));
         ATV_CUDA_CHECK(cudaFree(std::exchange(data_, nullptr)));
         return;
     }
-    ATV_CUDA_CHECK(cudaFree(record_));
-    record_ = nullptr;
+    tuple_.destroy(ctx);
 }
 } // namespace ATV::cuda::bias

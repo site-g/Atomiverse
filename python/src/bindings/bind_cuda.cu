@@ -1,4 +1,8 @@
 /// @brief Native CUDA Python boundaries; scientific scheduling stays in Drivers.
+#ifdef ATV_HAS_PATH
+#include "atomiverse/cuda/bias/harmonic_bias.cuh"
+#include "bias_init.h"
+#endif
 #include "atomiverse/core/profile.h"
 #include "atomiverse/cpu/frame/input_snapshot.h"
 #include "atomiverse/cpu/frame/internal/molpy_exchange.h"
@@ -154,6 +158,9 @@ struct CudaEvaluateHandle {
     std::vector<cpu::task::BondHarmonicParams> springs;
     python::SoftTerms soft_terms;
 #endif
+#ifdef ATV_HAS_PATH
+    cuda::bias::internal::HarmonicBatch windows;
+#endif
     cuda::Evaluate driver;
     bool requires_charge = false;
     bool requires_type = false;
@@ -208,6 +215,19 @@ void bind_cuda_evaluator(nb::class_<Handle>& cls) {
 }
 template <class Handle>
 void bind_cuda_evaluators([[maybe_unused]] nb::class_<Handle>& cls) {
+#ifdef ATV_HAS_PATH
+    if constexpr (requires(Handle& handle) { handle.windows; }) {
+        cls.def(
+            "set_evaluator",
+            [](Handle& self, cuda::bias::HarmonicBias& window) {
+                self.require_configurable();
+                if (self.windows.empty())
+                    self.driver.set_evaluator_ref(self.windows);
+                self.windows.append(window);
+            },
+            nb::arg("window"), nb::keep_alive<1, 2>());
+    }
+#endif
 #ifdef ATV_HAS_SEMIEMPIRICAL
     bind_cuda_evaluator<Handle, cuda::semiempirical::AM1>(cls);
     bind_cuda_evaluator<Handle, cuda::semiempirical::RM1>(cls);
@@ -460,6 +480,9 @@ struct CudaMdHandle {
     std::optional<cuda::md::VirtualSites> sites;
     using Profile = cuda::md::internal::PotentialProfile;
     std::vector<std::unique_ptr<Profile>> profiles;
+#ifdef ATV_HAS_PATH
+    cuda::bias::internal::HarmonicBatch windows;
+#endif
     cuda::md::MD driver;
     std::vector<cuda::ElectrodeChargeObserver*> electrodes;
     bool requires_charge = false;
@@ -714,6 +737,10 @@ void bind_cuda(nb::module_& m) {
         : cuda::kPrecisionMode == cuda::PrecisionMode::Mixed ? "mixed"
                                                              : "single";
     nb::class_<cuda::Component>(m, "_CudaComponent");
+#ifdef ATV_HAS_PATH
+    bind_harmonic_bias<cuda::bias::HarmonicBias, cuda::Component>(
+        m, "_CudaHarmonicBias", "cuda");
+#endif
 #ifdef ATV_HAS_SEMIEMPIRICAL
 #ifndef ATV_GPU_HIP
     m.def("_cuda_gasteiger", &cuda::semiempirical::internal::equalize);

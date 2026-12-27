@@ -4,11 +4,10 @@
 
 #include "atomiverse/cpu/bias/collective_variable.h"
 #include "atomiverse/cpu/bias/rmsd_cv.h"
-#include "atomiverse/cuda/component/potential.cuh"
+#include "atomiverse/cuda/bias/internal/harmonic_batch.cuh"
 
 namespace ATV::cuda::bias {
 namespace internal {
-struct Record;
 struct SelectedTag;
 } // namespace internal
 
@@ -55,7 +54,8 @@ class HarmonicBias final : public Potential {
     internal::SelectedTag* sorted_ = nullptr;
     int* rows_ = nullptr;
     void resolve_rows(const BuildContext&);
-    internal::Record* record_ = nullptr;
+    friend class internal::HarmonicBatch;
+    internal::HarmonicBatch tuple_;
     TagInt tags_[4]{};
     int count_ = 0;
     double k_, center_;
