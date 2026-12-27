@@ -288,7 +288,7 @@ print(result.energy_ha, result.magnetization)
 For a metal, set `pw.smearing = "fermi_dirac"`, `pw.degauss = 0.02` (Ry)
 and add empty bands with `pw.extra_bands` before building. Both spin channels
 share a chemical potential. The reported energy includes the entropy term.
-The resident Γ plan requires Fermi–Dirac filling or fixed collinear spin.
+For PZ81, the resident Γ plan requires Fermi–Dirac filling or fixed collinear spin.
 See the [DFT roadmap](../roadmap/dft.md) for backend coverage.
 
 ### Adding periodic dispersion
@@ -437,15 +437,14 @@ optimization). Under MPI the solver distributes k-points round-robin across
 `MPI_COMM_WORLD` and Allreduces the density and band-energy accumulations.
 
 A GPU path exists as the same method shape: `cuda::pw::PW` has the same constructor and public members as `cpu::pw::PW` plus `build(reference)` / `run(frame)` /
-`last_result()`, and returns the same `PWResult`. Both halves of the SCF
-iteration are device-resident: the Davidson hot path (cuFFT for $H\psi$,
-cuBLAS for the subspace algebra) and the whole density side — $\rho(G) \to
-V_H \to V_{xc} \to V_\mathrm{eff}(r)$, Pulay mixing and the energy/residual
-reductions. Per SCF iteration **no $O(N_G)$ or $O(N_r)$ array crosses
-PCIe**; what does is the $\le 8\times 8$ Pulay Gram matrix, its
-coefficients, and five energy/residual scalars. The host keeps the geometry
-work (problem assembly, per-k table binding), the Pulay coefficient solve
-(bit-for-bit the CPU's `solve_pulay_coefficients`) and the energy report.
+`last_result()`, and returns the same `PWResult`. For the default standalone plan described
+[below](#standalone-plane-waves-in-python), the host prepares the geometry
+and binds the k-point tables before iteration. A CUDA graph runs Davidson,
+fills the bands, builds the density, solves for the Pulay coefficients and
+checks convergence on the device. The host retrieves the requested result
+after the graph finishes. Custom plans can still transfer the Pulay matrix
+and convergence data during iteration. Nested calls also retrieve the
+parent geometry before the solve.
 
 ```cpp
 cuda::pw::PW pw{{std::make_shared<cpu::pw::UpfPseudopotential>("Si_lda_nc.upf")}, 15.0, 2, cpu::xc::XCType::LSDA};
