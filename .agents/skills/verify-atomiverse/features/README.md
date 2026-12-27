@@ -732,3 +732,52 @@ For CPU alone point `ATV_BENCH_PERIODIC` at the CPU executable and omit
 both `run(frame)` and `forces(frame)` for H₃. Replay H₂ separately using
 “Empty β at default screening” in REFERENCE.md. CP2K pins its energy.
 The eight spin levels use CPU as the reference.
+
+## Molecular TS and fixed-cell distance minimization
+
+Read the linked roadmap rows on dev for current scope. The evidence paths
+below are relative to the Atomiverse finish evidence directory. Both
+replays passed on CPU and FP64 CUDA at the listed revisions.
+
+| Feature state | Benchmark coverage | Confirmed revision and evidence |
+| --- | --- | --- |
+| [Molecular TS](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/dft.md#L931) | [dft.ts.forces](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L683) | `d5c9e3014` · `mol-ts/final/replay.jsonl` |
+| [Constrained opt](https://github.com/MolCrafts/Atomiverse/blob/dev/docs/roadmap/optimization.md#L25) | [optimization.distance](https://github.com/MolCrafts/Atomiverse/blob/dev/benchmarks/roadmap.toml#L4) | `147b0c808` · `distance-constraints-opt/final/results.jsonl` |
+
+Link each standalone C++20 client to `atomiverse` in separate CPU and CUDA
+builds. Set `client` to the resulting executable for each run.
+
+### Molecular Tkatchenko–Scheffler dispersion
+
+Enable `ATV_BUILD_HF` and build
+[`evaluate.cpp`](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/scf/dispersion/molecular-ts/evaluate.cpp).
+Compile the CUDA copy as CUDA C++20 with `-DTS_CUDA` and architecture 80.
+From the product root, give each process one XYZ deck in Bohr.
+
+```bash
+for deck in tools/pyscf_oracle/mol_ts/inputs/*.xyz; do
+  "$client" < "$deck" || exit 1
+done
+```
+
+Check `TkatchenkoScheffler::run(frame)` for isolated neutral H/C/O
+RHF/STO-3G systems. The client prints values for comparison. Use the
+[pin and column instructions](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/scf/dispersion/molecular-ts/REFERENCE.md)
+and adjacent `pins.jsonl`. Compare the correction with total minus bare RHF
+energy and relaxed forces with total minus bare forces. Check fixed forces
+and volume derivatives separately. The TS row also covers periodic GPW,
+which these three decks do not exercise.
+
+### Distance constraints in Minimize
+
+Enable `ATV_BUILD_MINIMIZER` and build
+[`minimize.cpp`](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/minimizer/distance-constraints-opt/minimize.cpp).
+Compiling as CUDA C++20 selects the device driver. Run `"$client"` without
+arguments for the single-rank fixed-cell `ProjectedGradient` replay.
+Check four PASS records against the
+[analytic and OpenMM cases](https://github.com/MolCrafts/Atomiverse/blob/dev/regressions/minimizer/distance-constraints-opt/REFERENCE.md).
+The first three stopped at 35, 51 and 35 moves. Each preceding budget
+must remain nonterminal and the 2^40 budget must preserve the first stop.
+The tilted dimer projects at zero moves without declaring convergence.
+For the negative control, `"$client" control` shifts lengths by 0.01 Å.
+Require a reported mismatch and exit code 1.
