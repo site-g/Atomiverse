@@ -254,3 +254,21 @@ TEST_F(HarmonicBias, InvalidateInputsDetectsDuplicateOutsideCachedRmsdRows) {
     EXPECT_EQ(host.span(kAtom_fy)[0], 0);
     rmsd.destroy({runtime, device});
 }
+
+TEST_F(HarmonicBias, LaunchResolvesTransFromOriginalEndpoints) {
+    // All endpoints satisfy x=y+z but the last bond subtraction rounds.
+    const double t = -5 * 0x1p-53;
+    const double r[][3] = {
+        {1, 1, 0}, {0, 0, 0}, {2, 0, 2}, {0.5 + t, -0.5 + t, 1}};
+    for (int i = 0; i < 4; ++i) {
+        host.span(kAtom_x)[i] = r[i][0];
+        host.span(kAtom_y)[i] = r[i][1];
+        host.span(kAtom_z)[i] = r[i][2];
+    }
+    ATV::cuda::destroy(device);
+    device = cpu::to_cuda(host);
+    bias.build({runtime, device});
+    bias.launch({runtime, device, 0, 0});
+    bias.on_retrieve({runtime, device});
+    EXPECT_DOUBLE_EQ(bias.last_cv(), std::acos(-1.0));
+}

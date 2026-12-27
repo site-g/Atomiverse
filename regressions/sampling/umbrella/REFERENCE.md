@@ -141,20 +141,28 @@ Compile the same client as a CUDA translation unit to select
 objects and deck. Compare both row orders against OpenMM and each other
 using the component tolerances above.
 
-One block owns a restraint. At setup and on a cached tag mismatch the
-block scans owned rows in parallel, claiming each selected slot by atomic
-compare-and-swap. Missing and duplicate matches invalidate the tuple.
-The scan costs O(nlocal) work with constant storage. Otherwise the block
-checks only the selected rows. A single lane evaluates the same imaged
-geometry, signed gradients and virtual work as the CPU in FP64. It adds
-forces through the Frame force codec and forms stress before quantization.
-Each restraint costs constant work between remaps and needs no reduction.
+A driver groups the windows by tuple size. Setup sorts the unique selected
+tags and maps each window to slots in that table. Each evaluation clears
+the slots and searches the table in parallel, once per owned atom.
+A second atomic claim marks a duplicate even if the previous row is
+unchanged. Missing and ambiguous slots cause a sticky error until input
+refresh. For N atoms, S selected tags and W windows the work is
+O(N log(S + 1) + W) and storage is O(S + W). A native tuple uses the
+same batch with one record.
+
+One thread evaluates each tuple in FP64. The filtered determinants below
+use per-window scratch allocated during setup. The spring contributes
+−k(ξ−ξ₀)∇ξ through the Frame force codec. Each block reduces energies
+and the six force moments before quantization. Retrieval copies the
+per-window coordinates and energies to the original Python objects.
 
 ### Python replay
 
 With the PATH, EVALUATE and MD bindings installed, run
 `python regressions/sampling/umbrella/umbrella_python.py` from the repository
-root. Each case runs through Evaluate and zero-step MD with both row orders.
+root. Add `--device cuda` to replay each case on both devices and compare
+each component directly with CPU as well as the pin in double precision.
+Each case runs through Evaluate and zero-step MD with both row orders.
 The JSON lines give the same output vector as the standalone client above.
 For centered windows the analytic energy, forces and virial vanish, including
 the distance case where OpenMM prints roundoff from unit conversion.
@@ -178,7 +186,7 @@ analytic zeros even though the raw records contain roundoff. The paired
 center across the cut. The previous normal-cross calculation returned
 −π for `tilted_trans_31`, changing the energy by 10.995574287564278 eV.
 
-For CPU bias, (n1 × n2) · v = |v|² u · (v × w) for the successive imaged
+For both implementations, (n1 × n2) · v = |v|² u · (v × w) for the successive imaged
 bonds u, v, w. Use the latter determinant times |v|/(|n1||n2|) as the
 sine in atan2. For each bond take the sum of its original and imaged
 1-norms. If the determinant magnitude is within 16 machine epsilons

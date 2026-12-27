@@ -149,8 +149,9 @@ atoms.insert("z", np.array([2., 2., 2., 3.]))
 frame["atoms"] = atoms
 
 cv = av.DihedralCV(17, 4, 81, 39)
-window = av.HarmonicBias(cv, k=2.5, center=0.0)
-driver = av.Evaluate(device="cpu", units="metal")
+device = "cpu"  # choose "cuda" for a single GPU
+window = av.HarmonicBias(cv, k=2.5, center=0.0, device=device)
+driver = av.Evaluate(device=device, units="metal")
 driver.set_evaluator(window).run(frame)
 print(window.last_cv(), window.last_bias_energy())  # π/2 rad, about 3.084 eV
 ```
@@ -172,7 +173,10 @@ judged from the stored coordinates and their lattice translations. A
 small displacement out of the plane can change the sign. A value just above −π can round to −π. The difference from the
 center is direct, so opposite sides of the cut can be nearly 2π apart.
 
-Each window copies its CV. Register multiple windows with repeated
+Each window copies its CV. The driver retains registered windows, so a
+temporary window stays alive until the driver is released. Use the same
+device for the driver and all its windows. Omitting `device` selects CPU.
+Register multiple windows with repeated
 `set_evaluator` calls to add their energies, forces and virials. For dynamics
 use `md.set_evaluator(window)` on an `av.MD` driver with an integrator.
 After a run, `last_cv()` and `last_bias_energy()` describe the last

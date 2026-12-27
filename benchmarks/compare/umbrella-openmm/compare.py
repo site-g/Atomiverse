@@ -1,13 +1,12 @@
 """One-thread periodic umbrella comparison. Run with OMP_NUM_THREADS=1."""
 
+import argparse
 import json
 import os
 from time import perf_counter
 
 import molpy
 import numpy as np
-import openmm as mm
-from openmm import unit
 
 import atomiverse as av
 
@@ -41,14 +40,16 @@ def frame_for(order):
     return frame
 
 
-def cpu():
+def trajectory(device):
     start = perf_counter()
-    md = av.MD(device="cpu", units="metal")
+    md = av.MD(device=device, units="metal")
     md.set_integrator(av.VelocityVerlet(DT))
     md.enable_profiling("off")
     for tags in TAGS.reshape(-1, 4).tolist():
         for n, cv in enumerate((av.DistanceCV, av.AngleCV, av.DihedralCV), 2):
-            md.set_evaluator(av.HarmonicBias(cv(*tags[:n]), K, CENTERS[n - 2]))
+            md.set_evaluator(
+                av.HarmonicBias(cv(*tags[:n]), K, CENTERS[n - 2], device=device)
+            )
     md.build()
     setup = perf_counter() - start
     times = []
@@ -110,11 +111,18 @@ def reference():
 if __name__ == "__main__":
     if os.environ.get("OMP_NUM_THREADS") != "1":
         raise SystemExit("Set OMP_NUM_THREADS=1 to match OpenMM Reference")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    device = parser.parse_args().device
+    if device == "cpu":
+        import openmm as mm
+        from openmm import unit
     settings = dict(
+        device=device,
         atomiverse=av.__version__,
         revision=av.__git_commit__,
-        openmm=mm.version.full_version,
-        platform="Reference",
+        openmm=mm.version.full_version if device == "cpu" else None,
+        platform="Reference" if device == "cpu" else "CPU",
         atoms=len(TAGS),
         windows=3 * len(ORIGINS),
         threads=1,
@@ -125,15 +133,17 @@ if __name__ == "__main__":
     )
     samples = []
     for trial in range(6):
-        a, initial, final = cpu()
-        b, initial_ref, final_ref = reference()
+        a, initial, final = trajectory(device)
+        b, initial_ref, final_ref = (
+            reference() if device == "cpu" else trajectory("cpu")
+        )
         np.testing.assert_allclose(initial, initial_ref, rtol=1e-9, atol=0)
         print(
             json.dumps(
                 dict(
                     **settings,
                     trial=trial,
-                    cpu_s=a,
+                    trajectory_s=a,
                     reference_s=b,
                     initial_eV=[initial, initial_ref],
                     final_eV=[final, final_ref],
@@ -146,6 +156,6 @@ if __name__ == "__main__":
     best, oracle = np.min(samples, axis=0)
     print(
         json.dumps(
-            dict(**settings, load_after=os.getloadavg(), t_s=best, t_oracle_s=oracle)
+            dict(**settings, load_after=os.getloadavg(), t_s=best, t_reference_s=oracle)
         )
     )

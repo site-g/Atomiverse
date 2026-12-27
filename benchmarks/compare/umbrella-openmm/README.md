@@ -12,8 +12,14 @@ Trial zero warms both engines. Each subsequent line reports paired times
 in seconds for setup, a single energy/force evaluation, reversed-row
 evaluation (Atomiverse only) and a fresh trajectory with final state.
 OpenMM indexes particles directly. Atomiverse resolves tags on Frame
-import, so both zero-step calls include the O(windows × atoms) lookup,
+import, so both CPU zero-step calls include the O(windows × atoms) lookup,
 Frame exchange and force work. The reversed call measures the whole cost
 of re-evaluating reordered rows. The trajectory includes initial tag
 resolution and one initial plus one force evaluation per step.
+Run `OMP_NUM_THREADS=1 python benchmarks/compare/umbrella-openmm/compare.py --device cuda`
+to alternate the same trajectory with the CPU on a GPU host. This mode
+needs no OpenMM installation. The GPU looks up the unique selected tags
+in parallel on each evaluation. One kernel per tuple size handles the
+windows of that size. The arrays `trajectory_s` and `reference_s` describe
+the selected device and its comparator respectively.
 The best times use only the trajectory column from the five timed pairs.

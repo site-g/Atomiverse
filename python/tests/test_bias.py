@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import atomiverse as av
+from atomiverse._binding import _cpp
 from _domains import built, needs
 
 
@@ -26,6 +27,11 @@ def test_path_exports():
             av.HarmonicBias
         with pytest.raises(MissingDomainError, match="ATV_BUILD_PATH"):
             importlib.import_module("atomiverse.bias")
+
+
+@pytest.fixture(params=["cpu", "cuda"] if hasattr(_cpp, "_CudaMD") else ["cpu"])
+def device(request):
+    return request.param
 
 
 @pytest.fixture
@@ -56,6 +62,9 @@ def test_window_arguments():
         av.AngleCV(1, "2", 3)
     bias = av.HarmonicBias(cv=cv, k=2, center=1)
     assert bias.device == "cpu"
+    assert isinstance(bias, av.HarmonicBias)
+    with pytest.raises(ValueError, match="device"):
+        av.HarmonicBias(cv, 2, 1, device="unknown")
     with pytest.raises(AttributeError):
         bias.device = "cuda"
     with pytest.raises(ValueError, match="does not match"):
@@ -63,20 +72,26 @@ def test_window_arguments():
 
 
 @needs("ATV_BUILD_PATH")
-def test_missing_tag(tagged):
-    bias = av.HarmonicBias(av.DistanceCV(10, 18), 1, 0)
-    with pytest.raises(RuntimeError, match="missing tag"):
-        av.Evaluate(units="lj").set_evaluator(bias).run(tagged)
+def test_missing_tag(tagged, device):
+    bias = av.HarmonicBias(av.DistanceCV(10, 18), 1, 0, device=device)
+    with pytest.raises(RuntimeError, match="missing tag|exactly once"):
+        av.Evaluate(units="lj", device=device).set_evaluator(bias).run(tagged)
 
 
 @needs("ATV_BUILD_PATH")
-def test_windows_share_coordinate_and_add(tagged):
+def test_windows_share_coordinate_and_add(tagged, device):
     cv = av.DistanceCV(10, 11)
-    first = av.HarmonicBias(cv, 2, 2.4)
-    second = av.HarmonicBias(cv, 4, 2.4)
+    first = av.HarmonicBias(cv=cv, k=2, center=2.4, device=device)
+    assert first.device == device
+    if device == "cuda":
+        with pytest.raises(ValueError, match="same device"):
+            av.Evaluate(units="lj").set_evaluator(first)
+    second = av.HarmonicBias(cv, 4, 2.4, device=device)
     del cv
-    driver = av.Evaluate(units="lj")
-    driver.set_evaluator(first).set_evaluator(second).run(tagged)
+    driver = av.Evaluate(units="lj", device=device)
+    driver.set_evaluator(first).set_evaluator(second)
+    driver.run(tagged)
+    driver.run(tagged)
     assert first.last_cv() == pytest.approx(3.4)
     assert first.last_bias_energy() == pytest.approx(1)
     assert second.last_bias_energy() == pytest.approx(2)
@@ -85,19 +100,19 @@ def test_windows_share_coordinate_and_add(tagged):
 
 
 @needs("ATV_BUILD_PATH", "ATV_BUILD_MD")
-def test_md_retains_temporary_right_angle(tagged):
-    driver = av.MD(units="lj")
+def test_md_retains_temporary_right_angle(tagged, device):
+    driver = av.MD(units="lj", device=device)
     driver.set_integrator(av.VelocityVerlet(0.001))
-    driver.set_evaluator(av.HarmonicBias(av.AngleCV(10, 11, 13), 2, 0))
+    driver.set_evaluator(av.HarmonicBias(av.AngleCV(10, 11, 13), 2, 0, device=device))
     gc.collect()
     driver.run(tagged, 0)
     assert tagged.meta["energy"] == pytest.approx((pi / 2) ** 2)
 
 
 @needs("ATV_BUILD_PATH")
-def test_planar_torsion(tagged):
-    bias = av.HarmonicBias(av.DihedralCV(10, 11, 13, 12), 2, -0.5)
-    av.Evaluate(units="lj").set_evaluator(bias).run(tagged)
+def test_planar_torsion(tagged, device):
+    bias = av.HarmonicBias(av.DihedralCV(10, 11, 13, 12), 2, -0.5, device=device)
+    av.Evaluate(units="lj", device=device).set_evaluator(bias).run(tagged)
     assert bias.last_cv() == pytest.approx(0, abs=1e-14)
     assert bias.last_bias_energy() == pytest.approx(0.25)
 
