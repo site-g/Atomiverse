@@ -53,13 +53,13 @@ support graph capture and preserve atom order at every probe.
 
 ## ESP fitting, weighted CHARMM and open-shell UMP2
 
-Read both backend fields in the linked table at the revision under review.
+Read benchmark coverage at the product revision under review.
 The verification records cover CPU and RTX 5090 at the indicated feature heads.
 
-| Feature | CPU and CUDA state in [benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml) | Verification evidence |
+| Feature | Coverage in [benchmarks/roadmap.toml](../../../../benchmarks/roadmap.toml) | Verification evidence |
 | --- | --- | --- |
 | esp-fit | [mk](../../../../benchmarks/roadmap.toml#L745-L752) and [chelpg](../../../../benchmarks/roadmap.toml#L755-L762) | [PySCF water replay](../../../../regressions/scf/properties/REFERENCE.md#water-esp-replay-with-pyscf-2151) · `esp-fit/verify-a328774b98.jsonl` |
-| charmm-weighted-14 | [forcefield.charmm-weighted-14](../../../../benchmarks/roadmap.toml#L34-L41) | [LAMMPS replay](../../../../regressions/forcefield/charmm-weighted-14/REFERENCE.md#weighted-replay) · `charmm-weighted-14/verify-fe234d060/evidence.jsonl` |
+| charmm-weighted-14 | [forcefield.charmm-weighted-14](../../../../benchmarks/roadmap.toml) | [LAMMPS replay](../../../../regressions/forcefield/charmm-weighted-14/REFERENCE.md#weighted-replay) · `charmm-weighted-14/verify-fe234d060/evidence.jsonl` |
 | cuda-ump2 | No UMP2 entry. The [RMP2 row](../../../../benchmarks/roadmap.toml#L95-L105) covers restricted references only. See the [UMP2 method row for CPU and CUDA](../../../../docs/roadmap/post-hf.md#L17). | [PySCF spin channels](../../../../regressions/scf/mp2/REFERENCE.md#open-shell-ump2-spin-channels) · `cuda-ump2/final/merge-7707f6f3d.jsonl` (CPU `cpu2`, CUDA `gpu`) |
 
 Resolve run records under `.tack-autodev-evidence/atomiverse-approved-decisions/`
@@ -86,6 +86,13 @@ for the probe comparison and charge perturbation control.
 
 ### Weighted CHARMM 1–4
 
+The [CHARMM torsion row](../../../../docs/roadmap/force-fields.md) covers
+CPU and single-GPU CUDA. Both passed all 54 LAMMPS pins in FP64 using
+complete local Frames. Register weighted torsions directly. The compiler
+rejects explicit weights. Under `.tack-autodev-evidence/atomiverse-finish/`,
+see `speed-charmm-weighted-14/verify-7cf8e2d85.jsonl` for the public replays
+and `speed-charmm-weighted-14/recheck-cd29eff30.jsonl` for the landed repair.
+
 Use the linked case's CMake block for `replay` and `control`. Run both
 Evaluate and MD at step zero with `DihedralCharmm(K, n, delta, w, rows)`
 and zero ordinary special-bond scales. Check duplicate rejection and the
@@ -98,11 +105,16 @@ Retain the full-deck comparison in every mode. In mixed and single the
 ordinary dimer differs even at zero weight. Run `--isolated` on both
 replays and the comparator separately to check the weighted endpoints.
 
-For LAMMPS timing in the GPU container, use `/opt/atv-venv/bin/python`
-with `/oracle/lib/python3.12/site-packages` on `PYTHONPATH` and
-`/oracle/lib` first on `LD_LIBRARY_PATH`. Check that `lammps.lammps()`
-starts and reports 20250722 before timing. The mounted interpreter failed
-to launch. See `commands` beside the CHARMM evidence for the working retry.
+Run the LAMMPS comparison on testbox. Set `oracle` to the main checkout's
+`.tack/oracles/lammps` directory and check the library before timing.
+
+```bash
+export LD_LIBRARY_PATH="$oracle/lib:${LD_LIBRARY_PATH:-}"
+"$oracle/bin/python" -c 'import lammps; sim = lammps.lammps(); assert sim.version() == 20250722; sim.close()'
+```
+
+Use `benchmarks/compare/charmm-weighted-14-lammps/compare.py` for timing.
+Keep the CPU run paired with CUDA on the GPU host for calibration.
 
 ### Open-shell UMP2 energies
 
@@ -280,6 +292,30 @@ must fail the positive-width A check.
 Pass `sigma_ha` last to standalone `KRHF`. Zero selects integer filling.
 Positive widths require the default stages and criterion. Nested CUDA
 accepts only integer filling.
+
+## Standalone plane-wave PZ81
+
+The [PZ81 row](../../../../docs/roadmap/dft.md) is partial on CPU and CUDA.
+Both passed Γ energy, forces and six analytic stress components for skew
+Al₂ RKS and magnetic H₃ UKS with Fermi–Dirac occupations, plus fixed
+fully polarized H₂ with an empty beta channel. Keep the paired VWN5
+controls for Al₂ and H₃. See [QE 7.6 decks and limits](../../../../regressions/pw/pz81/REFERENCE.md)
+and `dft.pw.pz81` in [benchmark coverage](../../../../benchmarks/roadmap.toml).
+
+Use the merged product checkout with PW enabled. For the Python selector
+use `python/tests/test_pw.py`. Replay the five rows through
+`atv_adapter` in `benchmarks/periodic/adapters.py`. Set `ATV_BENCH_PERIODIC`
+to the CPU `atv_periodic_dft` executable and `ATV_BENCH_PERIODIC_CUDA` to
+`atv_periodic_dft_cuda` on the GPU host. For fresh pins on testbox, copy the
+entire `qe-inputs` tree into item scratch first. The pin command in the
+reference writes `qe.out` beside each input. Point both `--inputs` and
+`--output` into scratch and put the plane-wave oracle bin directory
+first on PATH for that command.
+
+Under `.tack-autodev-evidence/atomiverse-finish/pw-standalone-pz81/`,
+see `verify-0ad3a719a-recheck.jsonl` for CPU and RTX 5090 verification
+and `recheck-4b1564f4a.jsonl` for the landed repair. The skew Al₈ timing
+cell is separate from the five accuracy decks.
 
 ## Plane-wave stress with an initially empty minority
 
