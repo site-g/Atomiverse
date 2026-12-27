@@ -811,3 +811,36 @@ for replay commands. Run CUDA clients in the [GPU job](../SKILL.md#fresh-fp64-co
   occupations. Changing smearing would change the comparison. See
   `pw-fft-grid-proof/verify-8d5fae530.jsonl` for accuracy and the outstanding
   CUDA slowdown.
+
+## Round 32 HF replays
+
+Use the [backend lookup](#backend-lookup) on dev for each ID. Evidence
+paths start at the [evidence root](#landed-on-dev) before the slug.
+The [round 31 replays](#round-31-replays) also cover this round’s harmonic
+bonds, SETTLE, sodium spectra, NPA, spin PBE, RHF Hessian and PW grid checks.
+
+- **Initial guesses** · `hf.guess`. Follow `regressions/scf/uhf/REFERENCE.md`
+  for the two PySCF 2.15.1 pin commands in order. Run them with one BLAS
+  thread before exporting the staged Atomiverse `PYTHONPATH`. Mixing the
+  environments changed the pin output. Redirect to scratch and compare
+  with `minao-second-row-pyscf-2.15.1.jsonl` beside the replay.
+  From the product root with the HF extension staged, run
+  `python -B regressions/scf/uhf/minao_second_row.py`. CPU UHF needs
+  `method.init_guess = "minao"`. Inspect both spin densities and the
+  metric with `method.initial_density(frame, with_overlap=True)` before
+  the first iteration. The 12 Cartesian cases through Cl and the forced
+  Hcore control are CPU checks. CUDA evidence covers the separate STO-3G
+  replay in `regressions/scf/uhf/minao.cpp`. See `hf-guess/v8bd.jsonl`
+  and `hf-guess/v8bd-paired.commands`.
+- **RHF through g shells** · CPU `hf.native_rys`, CUDA `hf.device_eri`.
+  Regenerate the PySCF records with
+  `python tools/pyscf_oracle/pin_rhf_high_l.py tools/pyscf_oracle/inputs/rhf_high_l.json`
+  from the product root. Follow `regressions/scf/rhf/REFERENCE.md` for
+  the public energy and gradient records. Build `regressions/scf/rhf/rhf_high_l.cpp`
+  with HF enabled as C++ for CPU and as CUDA for the device replay.
+  The source selects the backend with `__CUDACC__`. Run each executable
+  without arguments. Check both `RHF::run` overloads and `RHF::forces`.
+  Negate forces when converting to PySCF gradients in Ha/Bohr.
+  See `speed-higher-l-integrals/independent-70d677c84.jsonl` for the
+  14 public cases and `speed-higher-l-integrals/verify-37d979ddc.jsonl`
+  for the subsequent replay.
