@@ -77,7 +77,9 @@ TEST(DeviceBandSolver, FillFermiWeightsUnequalFixedPrefixesOnce) {
         EXPECT_EQ(result.failure, 0);
         EXPECT_EQ(result.charge, electrons);
         EXPECT_EQ(result.magnetization, 4 - electrons);
-        EXPECT_EQ(result.band, electrons == 3 ? 12.5 : 9.);
+        // Eigenvalues are spin-major. The majority contributes
+        // .25 * (1 + 2) + .75 * (3 + 4), the minority .25 * 5 + .75 * 7.
+        EXPECT_EQ(result.band, electrons == 3 ? 12.5 : 6.);
         EXPECT_EQ(result.mu, 0);
         EXPECT_EQ(result.entropy_energy, 0);
         for (int i = 0; i < 8; ++i)
