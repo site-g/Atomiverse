@@ -3,6 +3,7 @@
 #include "atomiverse/cpu/scf/methods.h"
 #include "cuda-uhf.h"
 #ifdef __CUDACC__
+#include "atomiverse/cpu/units/frame.h"
 #include "atomiverse/cuda/device/error.cuh"
 #include "atomiverse/cuda/evaluate/evaluate.cuh"
 #include "atomiverse/cuda/frame/types.cuh"
@@ -284,10 +285,12 @@ int main() {
                     auto run = [&] {
                         if (nested) {
                             ATV::cuda::Evaluate parent;
+                            parent.set_units("metal");
+                            auto input = ATV::units::convert(frame, "metal");
                             parent.on(evaluate::Phase::evaluate)
                                 .add_ref(observed);
                             parent.build();
-                            parent.run(frame);
+                            parent.run(input);
                         } else {
                             observed.run(frame);
                         }
