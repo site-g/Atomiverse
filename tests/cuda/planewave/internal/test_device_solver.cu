@@ -650,7 +650,7 @@ TEST(DeviceBandSolver, EnqueueFinalBandsDropsNearlyDependentWarmColumns) {
     guesses[2 * count - 2].y = 5e-13;
     ATV_CUDA_CHECK(cudaMemcpyAsync(trial, guesses, sizeof(guesses),
                                    cudaMemcpyHostToDevice, gpu.stream));
-    solver.enqueue_final_bands(output, spectrum, status, 1e-10, trial);
+    solver.enqueue_final_bands(output, spectrum, status, 1e-14, trial);
     double levels[bands];
     dev::FinalBandStatus result{};
     ATV_CUDA_CHECK(cudaMemcpyAsync(levels, spectrum, sizeof(levels),

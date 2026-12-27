@@ -160,13 +160,16 @@ __global__ void projection_bound(DavidsonState* state, const cuDoubleComplex* h,
                                  int width) {
     using Reduce = cub::BlockReduce<double, kBlock>;
     __shared__ Reduce::TempStorage temp;
-    int i = blockIdx.x * kBlock + threadIdx.x;
+    // Bound the Hermitian matrix represented by its upper triangle.
+    // A width-times-peak shift amplifies absolute eigensolver roundoff
+    // even when the physical spectrum is narrow.
+    const int col = blockIdx.x;
     double value = 0;
-    if (i < width * width) {
-        auto v = h[i];
-        value = fabs(v.x) + fabs(v.y);
+    for (int row = threadIdx.x; row < width; row += kBlock) {
+        const auto v = h[min(row, col) + width * max(row, col)];
+        value += fabs(v.x) + fabs(v.y);
     }
-    double peak = Reduce(temp).Reduce(value, ::cuda::maximum<>{});
+    double peak = Reduce(temp).Sum(value);
     if (!threadIdx.x)
         atomic_max_nonneg(&state->bound, peak);
 }
@@ -181,9 +184,8 @@ __global__ void pad_projection(const DavidsonState* state, cuDoubleComplex* h,
         return j >= state->active
                || (b >= 0 && b < state->guesses && !(norms[b] > kSeedCutoff));
     };
-    // The infinity norm is bounded by width times the largest entry.
     if (excluded(row) || excluded(col))
-        h[i] = {row == col ? 2 * width * state->bound + 1 : 0., 0.};
+        h[i] = {row == col ? 1.5 * state->bound + 1 : 0., 0.};
     else if (row == col)
         h[i].y = 0;
 }
@@ -1395,7 +1397,7 @@ void DeviceBandSolver::enqueue_solve(int max_iter, double tolerance,
     else if (sweeps_[bound_k_])
         ATV_CUDA_CHECK(cudaGraphLaunch(sweeps_[bound_k_], stream_));
     else
-        for (int round = 0; round < std::min(max_iter, 40); ++round)
+        for (int round = 0; round < max_iter; ++round)
             enqueue_sweep();
 }
 
@@ -1483,7 +1485,7 @@ void DeviceBandSolver::initialize_panel(int max_iter, double tolerance,
     if (max_iter < 1)
         throw std::invalid_argument(
             "Davidson requires a positive iteration budget");
-    const int rounds = n_sub0_ == ng ? 1 : std::min(max_iter, 40);
+    const int rounds = n_sub0_ == ng ? 1 : max_iter;
     const int capacity = panel_capacity(ng, n_sub0_, nb);
     // Warm-start guesses (this k-point's previous orbitals) need one free
     // block beyond the seeds; a full panel solves without them.
@@ -1958,8 +1960,7 @@ void DeviceBandSolver::enqueue_sweep() {
                     reinterpret_cast<const cuDoubleComplex*>(d_hsub_), ng,
                     &c_zero, reinterpret_cast<cuDoubleComplex*>(d_hs_), n_sub),
         "Zgemm V^H HV");
-    projection_bound<<<n_blocks(n_sub * n_sub), kBlock, 0, stream_>>>(
-        state, d_hs_, n_sub);
+    projection_bound<<<n_sub, kBlock, 0, stream_>>>(state, d_hs_, n_sub);
     pad_projection<<<n_blocks(n_sub * n_sub), kBlock, 0, stream_>>>(
         state, d_hs_, n_sub, d_nrm_ + 1);
 #if CUDART_VERSION >= 12040

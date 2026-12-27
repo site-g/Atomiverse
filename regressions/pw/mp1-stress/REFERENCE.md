@@ -153,7 +153,8 @@ The SCF free energy survives the auxiliary solve.
 
 For an active Davidson basis V the projected problem is Hs = V†HV.
 Inactive columns and rejected guesses are decoupled and shifted to
-1 + 2m maxᵢⱼ (|Re Hsᵢⱼ| + |Im Hsᵢⱼ|) for panel capacity m. This exceeds
+1 + 1.5 maxᵢ Σⱼ (|Re Hsᵢⱼ| + |Im Hsᵢⱼ|). Row sums avoid inflating
+the absolute eigensolver error with panel capacity m. This exceeds
 the infinity norm of the physical block, so selecting the lowest bands
 from the padded Hermitian solve preserves the Ritz subspace. The FP64
 cuSOLVER XsyevBatched call needs device-only workspace and reports
