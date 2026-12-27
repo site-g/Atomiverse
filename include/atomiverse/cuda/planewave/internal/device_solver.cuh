@@ -39,6 +39,7 @@ namespace ATV {
 namespace cpu {
 namespace pw {
 namespace internal {
+struct FinalBandBlock;
 struct PWKMesh; ///< Defined in cpu/planewave/internal/pw_setup.h.
 } // namespace internal
 } // namespace pw
@@ -205,7 +206,12 @@ class DeviceBandSolver {
                electronic::Smearing filling = electronic::Smearing::fermi_dirac,
                int points = 1, const double* weights = nullptr, int alpha = 0);
     /// Only derivative consumers need potentials at the final mixed density.
-    enum class FinalState { energy, derivatives, converged_derivatives };
+    enum class FinalState {
+        energy,
+        strain,
+        derivatives,
+        converged_derivatives
+    };
     void enqueue_fermi(DeviceDensity& density, int channels, int electrons,
                        double width, double volume, double ewald,
                        double tolerance, int budget, FermiState* destination,
@@ -214,9 +220,11 @@ class DeviceBandSolver {
                        DeviceDensity* predictor, FinalState requested);
     /// @brief Seal the resident graph after recording all derivative consumers.
     void launch_fermi();
-    FermiState retrieve_fermi();
-    /// Spin-major eigenvalues [Ha] of the resident SCF, valid after retrieval.
-    const double* cached_levels() const { return d_levels_; }
+    /// Retrieve one pinned packet. Only strain diagnostics request the
+    /// spin-major Ritz panels and eigenvalues after convergence.
+    FermiState retrieve_fermi(
+        std::vector<cpu::pw::internal::FinalBandBlock>* bands = nullptr,
+        std::span<const double> weights = {});
 
     /// @brief rho_accum += weight·occ·|ψ_b(r)|²/Ω over the first `n_occ`
     /// bands of the most recent solve(). Restricted closed-shell default is
@@ -496,6 +504,8 @@ class DeviceBandSolver {
     cufftDoubleComplex* d_seed_backup_ = nullptr;
     double* d_levels_ = nullptr;
     FermiState* d_fermi_ = nullptr;
+    int strain_channels_ = 0;
+    std::size_t packet_bytes_ = sizeof(FermiState);
     FermiState* h_fermi_ = nullptr;
     cufftDoubleComplex* d_trial_ = nullptr;
     cufftDoubleComplex* d_hdelta_ = nullptr;

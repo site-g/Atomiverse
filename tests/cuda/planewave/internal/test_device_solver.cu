@@ -358,6 +358,11 @@ struct FinalDensityCase {
     }
 };
 
+TEST(DeviceBandSolver, RetrieveFermiRejectsMissingPacket) {
+    dev::DeviceBandSolver solver(kN, kN, kN, 2);
+    EXPECT_THROW(solver.retrieve_fermi(), std::logic_error);
+}
+
 TEST(DeviceBandSolver, LaunchFermiRejectsMissingGraph) {
     dev::DeviceBandSolver solver(kN, kN, kN, 2);
     EXPECT_THROW(solver.launch_fermi(), std::logic_error);

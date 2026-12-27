@@ -11,6 +11,7 @@
 #include "atomiverse/core/precision.h"
 #include "atomiverse/cpu/planewave/internal/convergence.h"
 #include "atomiverse/cpu/planewave/internal/projector_harmonics.h"
+#include "atomiverse/cpu/planewave/internal/pw_final_state.h"
 #include "atomiverse/cpu/planewave/internal/pw_setup.h"
 #include "atomiverse/cpu/planewave/internal/pw_subspace.h"
 #include "atomiverse/cpu/planewave/internal/xc_builder.h"
@@ -24,6 +25,7 @@
 #include <climits>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -1510,10 +1512,12 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
                                      DeviceDensity* predictor,
                                      FinalState requested) {
 #if CUDART_VERSION >= 12040
+    const bool energy_only =
+        requested == FinalState::energy || requested == FinalState::strain;
     if (budget < 1 || weights.size() != std::size_t(n_kpts_)
         || density.stream() != stream_ || d_levels_
-        || (destination && requested == FinalState::energy)
-        || (channels != 1 && channels != 2) || ritz_spins_ < channels)
+        || (destination && energy_only) || (channels != 1 && channels != 2)
+        || ritz_spins_ < channels)
         throw std::invalid_argument("invalid PW smearing graph binding");
     bind_kpoint(0);
     const bool adaptive =
@@ -1531,8 +1535,14 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
         d_ritz_cache_, 0, ritz_stride_ * channels * sizeof(cufftDoubleComplex),
         stream_));
     if (!destination) {
-        d_fermi_ = device_alloc<FermiState>(1);
-        ATV_CUDA_CHECK(cudaMallocHost(&h_fermi_, sizeof(FermiState)));
+        if (requested == FinalState::strain) {
+            strain_channels_ = channels;
+            packet_bytes_ +=
+                channels * ritz_stride_ * sizeof(cufftDoubleComplex)
+                + levels * sizeof(double);
+        }
+        ATV_CUDA_CHECK(cuda::device_malloc(&d_fermi_, packet_bytes_));
+        ATV_CUDA_CHECK(cudaMallocHost(&h_fermi_, packet_bytes_));
     }
     auto* state = destination ? destination : d_fermi_;
     double* occupations = d_levels_ + levels;
@@ -1614,7 +1624,7 @@ void DeviceBandSolver::enqueue_fermi(DeviceDensity& density, int channels,
     end_capture();
     // finish_iteration already wrote the free energy. In particular, the
     // twelve independent strain solves consume no final potential or bands.
-    if (requested == FinalState::energy) {
+    if (energy_only) {
         launch_fermi();
         return;
     }
@@ -1730,14 +1740,54 @@ void DeviceBandSolver::launch_fermi() {
     ATV_CUDA_CHECK(cudaGraphLaunch(scf_graph_, stream_));
 }
 
-FermiState DeviceBandSolver::retrieve_fermi() {
+FermiState DeviceBandSolver::retrieve_fermi(
+    std::vector<cpu::pw::internal::FinalBandBlock>* bands,
+    std::span<const double> weights) {
     if (!h_fermi_)
         throw std::logic_error("no standalone PW smearing result");
-    ATV_CUDA_CHECK(cudaMemcpyAsync(h_fermi_, d_fermi_, sizeof(FermiState),
+    if (bool(bands) != bool(strain_channels_)
+        || (bands && weights.size() != std::size_t(n_kpts_)))
+        throw std::invalid_argument("PW strain packet output mismatch");
+    // Both caches are already spin-major. Append them in two bulk copies,
+    // independent of the number of distinct plane-wave spheres.
+    const auto orbitals =
+        strain_channels_ * ritz_stride_ * sizeof(cufftDoubleComplex);
+    if (bands) {
+        auto* data = reinterpret_cast<std::byte*>(d_fermi_ + 1);
+        ATV_CUDA_CHECK(cudaMemcpyAsync(data, d_ritz_cache_, orbitals,
+                                       cudaMemcpyDeviceToDevice, stream_));
+        ATV_CUDA_CHECK(
+            cudaMemcpyAsync(data + orbitals, d_levels_,
+                            packet_bytes_ - sizeof(FermiState) - orbitals,
+                            cudaMemcpyDeviceToDevice, stream_));
+    }
+    ATV_CUDA_CHECK(cudaMemcpyAsync(h_fermi_, d_fermi_, packet_bytes_,
                                    cudaMemcpyDeviceToHost, stream_));
     ATV_CUDA_CHECK(cudaStreamSynchronize(stream_));
     if (h_fermi_->failure)
         throw std::runtime_error("PW projection, filling or reduction failed");
+    if (bands && h_fermi_->converged) {
+        const auto* data = reinterpret_cast<const std::byte*>(h_fermi_ + 1);
+        const auto* levels = data + orbitals;
+        for (int spin = 0; spin < strain_channels_; ++spin) {
+            for (int k = 0; k < n_kpts_; ++k) {
+                auto& block = bands->emplace_back();
+                block.spin = spin;
+                block.ik = k;
+                block.k_weight = weights[k];
+                block.coefficients.resize(
+                    {std::size_t(n_bands_), std::size_t(k_ng_[k])});
+                block.epsilon_ha.resize(n_bands_);
+                const auto bytes =
+                    block.coefficients.size() * sizeof(cufftDoubleComplex);
+                std::memcpy(block.coefficients.data(), data, bytes);
+                std::memcpy(block.epsilon_ha.data(), levels,
+                            n_bands_ * sizeof(double));
+                data += bytes;
+                levels += n_bands_ * sizeof(double);
+            }
+        }
+    }
     return *h_fermi_;
 }
 

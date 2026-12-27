@@ -623,34 +623,16 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                                    ? FinalState::converged_derivatives
                                : (forces_out || stress_out || force_target)
                                    ? FinalState::derivatives
-                                   : FinalState::energy;
+                               : strain_bands_ ? FinalState::strain
+                                               : FinalState::energy;
         solver.enqueue_fermi(den, spin_polarized ? 2 : 1, n_elec, degauss_ha,
                              vol_bohr, prob.ions.ew_total, tol, limit,
                              frozen ? frozen->scf_destination() : nullptr,
                              smearing, n_alpha, prob.mesh.kg.weights,
                              predictor.get(), requested);
         if (!frozen)
-            publish_scf(solver.retrieve_fermi());
-        if (!frozen && strain_bands_ && result_.converged) {
-            for (int spin = 0; spin < (spin_polarized ? 2 : 1); ++spin)
-                for (int k = 0; k < n_kpts; ++k) {
-                    auto& block = strain_bands_->emplace_back();
-                    block.spin = spin;
-                    block.ik = k;
-                    block.k_weight = prob.mesh.kg.weights[k];
-                    const auto ng = prob.mesh.gv_k[k].g.size();
-                    block.coefficients.resize({std::size_t(n_bands), ng});
-                    block.epsilon_ha.resize(n_bands);
-                    ATV_CUDA_CHECK(cudaMemcpy(
-                        block.coefficients.data(), solver.cached_ritz(k, spin),
-                        ng * n_bands * sizeof(cufftDoubleComplex),
-                        cudaMemcpyDeviceToHost));
-                    ATV_CUDA_CHECK(cudaMemcpy(
-                        block.epsilon_ha.data(),
-                        solver.cached_levels() + (spin * n_kpts + k) * n_bands,
-                        n_bands * sizeof(double), cudaMemcpyDeviceToHost));
-                }
-        }
+            publish_scf(
+                solver.retrieve_fermi(strain_bands_, prob.mesh.kg.weights));
     } else if (spin_polarized && use_smear) {
         AccReal mu_ha = 0, entropy_sum = 0, n_up = 0, n_dn = 0;
         const int n_bs = n_bands;
