@@ -11,7 +11,12 @@ def test_selection_covers_cpu_catalogue_and_preserves_original_tiers():
     rows = {r.id: r for spec in specs for r in spec.rows}
     assert len(rows) == 17
     assert set(rows) == {rid for c in catalog["capabilities"] for rid in c["cpu_rows"]}
-    assert sum(len(r.systems) for r in rows.values()) == 23
+    assert sum(len(r.systems) for r in rows.values()) == 24
+    energy = rows["uhf.sto3g.minao.energy"]
+    cluster = next(s for s in energy.systems if s.id == "li_water30")
+    assert cluster.atomic_numbers == [8, 1, 1] * 30 + [3]
+    assert (cluster.charge, cluster.spin) == (0, 1)
+    assert energy.model["init_guess_breaksym"] == 0
     for r in rows.values():
         assert {p.id for p in r.participants} == {"atv.cpu", "pyscf.cpu"}
         assert all("performance" in s.tiers for s in r.systems)
