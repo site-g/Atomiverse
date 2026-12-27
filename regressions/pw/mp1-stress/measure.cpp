@@ -161,7 +161,9 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     method.degauss = spin ? (id == "h3-uks-pbesol-gamma" ? .03 : .04) : .02;
     method.extra_bands = spin ? 3 : 2;
     method.max_iter = spin ? 250 : 200;
-    method.tol = fd ? 1e-12 : fixed ? 1e-11 : 1e-9;
+    // A stationary energy is quadratic in the density error. The tiny
+    // nonzero force and shear components need a tighter linear residual.
+    method.tol = fixed ? 1e-11 : 1e-13;
     method.mix_beta = spin ? .35 : .2;
     std::array<double, 6> stress{};
     const double strain = spin ? 1e-7 : 1e-5;

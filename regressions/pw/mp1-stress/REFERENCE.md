@@ -18,7 +18,10 @@ and RPBE. All use Davidson (`diago_thr_init=1e-12`), `nosym`, `noinv`,
 and either actual Γ or eight explicit crystal points `{0, 1/2}³`, each
 with weight 1/8. Each point maps to itself modulo a reciprocal vector under
 time reversal. UKS starts at 1/3 per H, not a fixed magnetization; the two
-channels share a chemical potential. The native density tolerance is 1e-9.
+channels share a chemical potential. The current comparison uses a 1e-13 native
+density residual on both backends. The earlier 1e-9 input gave stationary
+energies but insufficiently resolved forces after the two Davidson solvers
+began taking different trial steps. All observable bounds are unchanged.
 The Si pair has nonlocal projectors; H has none. The initial H₃ PBEsol Γ
 .04-Ry trial (`c-e4815673-76d`) stopped in QE `electrons` with integrated
 charge 2.99330310 rather than 3. It is not a pin. The [signed-density replay](../mp-density-boundary/REFERENCE.md)
@@ -178,7 +181,7 @@ All 20 combined requests pass the independent QE 7.6 gates and the
 componentwise 1e-9 relative CPU gates. Maximum absolute errors against
 QE are 1.54e-6 Ha, 1.11e-5 Ha/Bohr and 3.64e-5 eV/Å³. The rotated and
 stress-only requests for H₃ PBE Γ and Si₂ PBEsol on the eight-point
-mesh also pass. The native density tolerance remains 1e-9.
+mesh also pass. That replay used a native density tolerance of 1e-9.
 
 Restricted predictor sweeps reuse the preceding Ritz block. A poor
 initial residual restores the independent seeds. PBE uses the CPU

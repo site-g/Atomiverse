@@ -580,6 +580,11 @@ single-point calculation. This example uses a silicon pair in a 6 Å box,
 a scalar norm-conserving GTH potential and first-order Methfessel–Paxton
 smearing. Use `PW` with the same arguments to run the CPU calculation.
 
+A small energy change can hide first-order errors in forces and stresses.
+The example uses a 1e-13 density residual for componentwise comparisons.
+Fixed filling requires a gap. For the displaced silicon pair in this cubic
+cell use smearing.
+
 For spin-polarized smearing the final derivative solve certifies the band
 residual at 1e-12 Ha or tighter to resolve small shear stresses. In a
 one-ion periodic cell, translating the ion translates the whole lattice.
@@ -606,7 +611,7 @@ solver.smearing = "methfessel_paxton"
 solver.extra_bands = 2
 solver.max_iter = 200
 solver.mix_beta = .2
-solver.tol = 1e-9
+solver.tol = 1e-13
 result = solver.run(frame)
 if result.converged:
     print(result.energy, "Ry")

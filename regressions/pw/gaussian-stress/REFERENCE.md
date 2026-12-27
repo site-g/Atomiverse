@@ -2,7 +2,7 @@
 
 The H₃ calculation uses the [MP1 geometry and potential](../mp1-stress/REFERENCE.md)
 with Gaussian smearing of width 0.04 Ry and an explicit 72³ grid.
-The five bands in each spin channel share one chemical potential.
+Both native solves use a 1e-13 density residual. The five bands in each spin channel share one chemical potential.
 Reproduce the Quantum ESPRESSO 7.6 record from the repository root with
 a fresh output directory and `pw.x` on PATH.
 

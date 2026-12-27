@@ -34,9 +34,15 @@ def test_cuda_pw_run_and_derivatives(mesh, filling):
     for method in (PW, CudaPW):
         frame = molpy.Frame()
         frame.meta["units_style"] = "electronic"
-        frame.box = molpy.Box.cube(6.)
+        # Fixed occupations need an insulating gap. Use the QE primitive
+        # cell from resident-multik for that branch.
+        fixed = filling == "none"
+        frame.box = (molpy.Box(molpy.core.Cell.matrix(
+            [[0., 2.715, 2.715], [2.715, 0., 2.715], [2.715, 2.715, 0.]]
+        )) if fixed else molpy.Box.cube(6.))
         atoms = molpy.Block()
-        for axis, end in zip("xyz", (3.8, 3.2, 3.0)):
+        end_point = (3.38, 3.32, 3.36) if fixed else (3.8, 3.2, 3.0)
+        for axis, end in zip("xyz", end_point):
             atoms.insert(axis, np.array([2., end]))
         atoms.insert("atomic_number", np.full(2, 14, dtype=np.uint32))
         atoms.insert("mass", np.full(2, 28.0855))
@@ -46,7 +52,7 @@ def test_cuda_pw_run_and_derivatives(mesh, filling):
         solver.extra_bands = 2
         solver.max_iter = 200
         solver.mix_beta = .2
-        solver.tol = 1e-9
+        solver.tol = 1e-11 if fixed else 1e-13
         result = solver.run(frame)
         assert isinstance(result, PWResult) and result.converged
         energy = result.energy
@@ -118,7 +124,7 @@ def test_cuda_pw_single_ion_translation():
         solver.fft_grid = (72, 72, 72)
         solver.mix_beta = .35
         solver.max_iter = 250
-        solver.tol = 1e-9
+        solver.tol = 1e-13
         np.testing.assert_array_equal(solver.forces(frame), np.zeros((1, 3)))
         stresses.append(solver.stress(frame))
         assert solver.last_result.converged
