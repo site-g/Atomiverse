@@ -604,12 +604,14 @@ void check_projection_solver(cusolverStatus_t status) {
 }
 #endif
 
-/// Davidson panel width: the seeds or eight blocks of bands, whichever is
-/// larger. A problem at most twice that size keeps its whole space, so a
-/// small subspace never restarts and converges like dev's growing panel.
+/// Keep small problems restart-free. For larger problems cuSOLVER
+/// diagonalizes even the padded columns on every graph replay. Reserve
+/// space for the seeds, a warm start and one residual block, with room
+/// for four blocks after a Ritz restart.
 inline int panel_capacity(int ng, int seeds, int bands) {
-    const int base = std::max(seeds, 8 * bands);
-    return ng <= 2 * base ? ng : base;
+    if (ng <= 2 * std::max(seeds, 8 * bands))
+        return ng;
+    return std::max(seeds + 2 * bands, 4 * bands);
 }
 
 __global__ void commit_ritz(const DavidsonState* state, int ng, int bands,
