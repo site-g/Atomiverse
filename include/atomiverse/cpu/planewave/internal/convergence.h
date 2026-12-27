@@ -9,11 +9,25 @@
 #pragma once
 
 #include "atomiverse/core/precision.h"
+#include <cmath>
 
 namespace ATV {
 namespace cpu {
 namespace pw {
 namespace internal {
+
+/// @brief Joint spin residual bound for a variational magnetization.
+/// Parseval gives ||Δρ||₂ = √Ω ||Δρ_G||₂ for volume-normalized Fourier
+/// coefficients. Require both bounds so vacuum cannot hide spin transfer.
+/// @param tolerance Requested density tolerance in atomic units.
+/// @param volume Cell volume in Bohr³.
+/// @param spin_smearing Both spins share a chemical potential.
+/// @return Maximum unmixed reciprocal-space residual.
+inline AccReal density_residual_target(AccReal tolerance, AccReal volume,
+                                       bool spin_smearing) {
+    return spin_smearing && volume > 1 ? tolerance / std::sqrt(volume)
+                                       : tolerance;
+}
 
 /// @brief Final Davidson band-residual norm per unit SCF density tolerance.
 ///

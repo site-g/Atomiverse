@@ -19,7 +19,10 @@ and either actual Γ or eight explicit crystal points `{0, 1/2}³`, each
 with weight 1/8. Each point maps to itself modulo a reciprocal vector under
 time reversal. UKS starts at 1/3 per H, not a fixed magnetization; the two
 channels share a chemical potential. The current comparison uses a 1e-13 native
-density residual on both backends. The earlier 1e-9 input gave stationary
+density residual on both backends. For UKS require both the joint Fourier
+norm and its Parseval equivalent in real space (√Ω times the Fourier norm)
+to meet this bound. This resolves the small revPBE force without lowering
+the band certificate below the numerical precision of the eigensolver. The earlier 1e-9 input gave stationary
 energies but insufficiently resolved forces after the two Davidson solvers
 began taking different trial steps. All observable bounds are unchanged.
 The Si pair has nonlocal projectors; H has none. The initial H₃ PBEsol Γ

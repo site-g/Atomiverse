@@ -6,6 +6,13 @@ using ATV::cpu::pw::internal::band_residual_target;
 using ATV::cpu::pw::internal::BandTolerance;
 using ATV::cpu::pw::internal::final_band_solve_target;
 
+TEST(Convergence, DensityResidualTargetBoundsIntegratedSpinDensity) {
+    using ATV::cpu::pw::internal::density_residual_target;
+    EXPECT_EQ(density_residual_target(1e-9, 256, true), AccReal(1e-9) / 16);
+    EXPECT_EQ(density_residual_target(1e-9, .5, true), AccReal(1e-9));
+    EXPECT_EQ(density_residual_target(1e-9, 256, false), AccReal(1e-9));
+}
+
 TEST(Convergence, BandResidualTargetIsTenthOfScfTolerance) {
     EXPECT_EQ(band_residual_target(1e-6), AccReal(1e-6) * AccReal(0.1));
     EXPECT_EQ(band_residual_target(1e-8), AccReal(1e-8) * AccReal(0.1));

@@ -586,7 +586,9 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
 
     // Same convergence policy object the CPU backend uses (warmup = 2); the
     // device reduces ‖ρ − ρ_old‖₂ itself, so feed the norm overload.
-    cpu::pw::internal::ConvergenceCheck conv{AccReal(tol), 2};
+    const auto density_target = cpu::pw::internal::density_residual_target(
+        tol, vol_bohr, spin_polarized && use_smear);
+    cpu::pw::internal::ConvergenceCheck conv{density_target, 2};
     // Fixed band residual threshold of every non-adaptive band solve; the
     // restricted smeared loop below schedules it with BandTolerance (CPU same).
     const double band_target = cpu::pw::internal::band_residual_target(tol);
@@ -652,11 +654,11 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                                    ? FinalState::derivatives
                                : strain_bands_ ? FinalState::strain
                                                : FinalState::energy;
-        solver.enqueue_fermi(den, spin_polarized ? 2 : 1, n_elec, degauss_ha,
-                             vol_bohr, prob.ions.ew_total, tol, limit,
-                             frozen ? frozen->scf_destination() : nullptr,
-                             smearing, n_alpha, prob.mesh.kg.weights,
-                             predictor.get(), requested);
+        solver.enqueue_fermi(
+            den, spin_polarized ? 2 : 1, n_elec, degauss_ha, vol_bohr,
+            prob.ions.ew_total, density_target, limit,
+            frozen ? frozen->scf_destination() : nullptr, smearing, n_alpha,
+            prob.mesh.kg.weights, predictor.get(), requested);
         if (ts && !frozen)
             ts->stage();
         if (!frozen)

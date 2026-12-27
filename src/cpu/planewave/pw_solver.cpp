@@ -475,7 +475,10 @@ PWResult& PW::run(const cpu::Frame& frame) {
             spin_density.extract(band_ws, rho);
         };
     davidson_->prepare(band_ws, &prob.mesh);
-    internal::ConvergenceCheck convergence{AccReal(tol), 2};
+    internal::ConvergenceCheck convergence{
+        internal::density_residual_target(tol, vol_bohr,
+                                          spin_polarized && use_smear),
+        2};
     // Publish the actual accepted-iteration energy and mixing residual before
     // user mix stages/criteria run, with the same eV metric convention as CUDA.
     const auto publish_metrics = [&](AccReal energy_ha, AccReal residual,

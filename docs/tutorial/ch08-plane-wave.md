@@ -585,7 +585,11 @@ The example uses a 1e-13 density residual for componentwise comparisons.
 Fixed filling requires a gap. For the displaced silicon pair in this cubic
 cell use smearing.
 
-For spin-polarized smearing the final derivative solve certifies the band
+For spin-polarized smearing both spins share a chemical potential. The
+SCF checks the joint density change in Fourier space and its real-space
+L² norm, which is larger by the square root of the cell volume in atomic
+units for cells larger than one cubic Bohr. This keeps vacuum from hiding
+a change in magnetization. The final derivative solve certifies the band
 residual at 1e-12 Ha or tighter to resolve small shear stresses. In a
 one-ion periodic cell, translating the ion translates the whole lattice.
 The converged analytic force is therefore exactly zero even for an ion
