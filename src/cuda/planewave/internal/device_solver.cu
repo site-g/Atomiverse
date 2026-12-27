@@ -212,11 +212,11 @@ struct Levels {
         return fabs(x) > 40 ? 0. : exp(-x * x) / 1.77245385090551602729;
     }
     __device__ double fraction(double x, bool seed) const {
-        if (!mp1())
+        if (kind == electronic::Smearing::fermi_dirac)
             return fermi_fraction(x);
         if (fabs(x) > 40)
             return x < 0 ? 1. : 0.;
-        return .5 * erfc(x) - (seed ? 0. : .5 * x * gaussian(x));
+        return .5 * erfc(x) - (mp1() && !seed ? .5 * x * gaussian(x) : 0.);
     }
 };
 
@@ -386,12 +386,17 @@ __global__ void assign_levels(Levels levels, double* occupations,
             magnetic = spin ? -occupation : occupation;
         band = occupation * levels.energy[i];
         double distance = fabs(x);
-        if (!fixed && distance <= 40)
-            entropy =
-                -levels.width * levels.factor(i)
-                * (levels.mp1() ? .5 * (.5 - x * x) * levels.gaussian(x)
-                                : log1p(exp(-distance))
-                                      + distance * fermi_fraction(distance));
+        if (!fixed && distance <= 40) {
+            // QE w1gauss, per spin. factor() already counts degeneracy.
+            double per_spin;
+            if (levels.kind == electronic::Smearing::fermi_dirac)
+                per_spin =
+                    log1p(exp(-distance)) + distance * fermi_fraction(distance);
+            else
+                per_spin =
+                    .5 * levels.gaussian(x) * (levels.mp1() ? .5 - x * x : 1.);
+            entropy = -levels.width * levels.factor(i) * per_spin;
+        }
     }
     auto accumulate = [&](double value, double* output) {
         double sum = LevelReduce(temp).Sum(value);
@@ -1424,6 +1429,7 @@ void DeviceBandSolver::fill_fermi(const double* spectrum, double* occupations,
                              : alpha > 0 && alpha <= bands && electrons > alpha
                                    && electrons - alpha <= bands)
             : (filling == electronic::Smearing::fermi_dirac
+               || filling == electronic::Smearing::gaussian
                || filling == electronic::Smearing::methfessel_paxton)
                   && std::isfinite(width) && width > 0;
     if (points < 1 || (points > 1 && !weights) || bands < 1

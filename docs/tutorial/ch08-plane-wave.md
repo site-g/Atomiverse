@@ -396,3 +396,9 @@ The stress components are ordered xx, yy, zz, xy, xz, yz. Positive
 diagonal entries indicate compression. The standalone calls return after
 retrieving their results. Use the same geometry and settings for consecutive
 force and stress calls so the solver can reuse the converged state.
+
+For Gaussian broadening set `solver.smearing = "gaussian"` and
+`solver.degauss = 0.02` before the solve. The width is in Ry.
+The ordinary CUDA plan solves for a shared chemical potential on the
+device, including for collinear spin and multiple k points. The reported
+energy includes the signed smearing contribution in `result.e_entropy`.

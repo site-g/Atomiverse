@@ -808,7 +808,8 @@ struct FrozenFunctionalWorkspace::Impl {
                 ng = std::max(ng, modes.count());
             }
             const bool mp1 = filling == electronic::Smearing::methfessel_paxton;
-            const bool fd = filling == electronic::Smearing::fermi_dirac;
+            const bool monotone = filling == electronic::Smearing::fermi_dirac
+                                  || filling == electronic::Smearing::gaussian;
             const bool filling_valid =
                 fixed_spin
                     ? (filling == electronic::Smearing::none
@@ -820,7 +821,7 @@ struct FrozenFunctionalWorkspace::Impl {
                               == ions.n_elec)
                     : (filling == electronic::Smearing::none
                            ? !polarized && ions.n_elec == 2LL * bands
-                           : ((fd || mp1) && ions.n_elec > 0
+                           : ((monotone || mp1) && ions.n_elec > 0
                               && ions.n_elec <= 2LL * bands
                               && std::isfinite(width_ha) && width_ha > 0));
             require((functional == cpu::xc::XCType::LSDA

@@ -1,3 +1,4 @@
+#include "atomiverse/core/log.h"
 #include "atomiverse/core/units.h"
 #ifdef COMPARE_CUDA
 #include "atomiverse/cuda/evaluate/evaluate.cuh"
@@ -101,8 +102,9 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     const int mesh = id.ends_with("-full") ? 2 : 1;
     const auto start = id.find('-', id.find('-') + 1) + 1;
     const bool fixed = id.find("-fixed-") != std::string::npos;
+    const bool gaussian = id.find("-gaussian-") != std::string::npos;
     const bool fd = id.find("-fd-") != std::string::npos;
-    const auto model = fixed || fd
+    const auto model = fixed || fd || gaussian
                            ? Model::PBE
                            : models.at(id.substr(start, id.rfind('-') - start));
     cpu::Frame frame(spin ? 3 : 2);
@@ -147,13 +149,14 @@ void measure(const std::string& id, const std::string& mode, int rank) {
     Method method{{potential}, spin ? 6. : 12., mesh, model};
     method.spin_polarized = spin;
     method.multiplicity = spin ? 2 : 1;
-    if (fixed || fd) {
+    if (fixed || fd || gaussian) {
         const int n = spin ? 72 : 40;
         method.fft_grid = {n, n, n};
     }
-    method.smearing = fixed ? electronic::Smearing::none
-                      : fd  ? electronic::Smearing::fermi_dirac
-                            : electronic::Smearing::methfessel_paxton;
+    method.smearing = fixed      ? electronic::Smearing::none
+                      : gaussian ? electronic::Smearing::gaussian
+                      : fd       ? electronic::Smearing::fermi_dirac
+                                 : electronic::Smearing::methfessel_paxton;
     method.degauss = spin ? (id == "h3-uks-pbesol-gamma" ? .03 : .04) : .02;
     method.extra_bands = spin ? 3 : 2;
     method.max_iter = spin ? 250 : 200;
@@ -245,6 +248,9 @@ void measure(const std::string& id, const std::string& mode, int rank) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef COMPARE_CUDA
+    log_init({});
+#endif
     if (argc != 3)
         return 2;
     const std::string mode = argv[2];

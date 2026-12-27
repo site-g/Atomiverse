@@ -174,43 +174,52 @@ TEST(DeviceBandSolver, FillFermiReducesRaggedLevelTilesAgainstCpu) {
     Resources gpu;
     constexpr int bands = 131, points = 3, count = 2 * points * bands;
     constexpr double width = .07;
-    constexpr auto kind = electronic::Smearing::fermi_dirac;
     const double k[] = {.125, .25, .625};
     std::vector<double> levels(count), weights(count), values(count);
     for (int i = 0; i < count; ++i) {
         levels[i] = .025 * (i % bands - 63) + .003 * (i / bands);
         weights[i] = k[i / bands % points];
     }
-    const double mu =
-        electronic::find_fermi_level(levels, weights, 127, width, kind, 1, 1.);
     auto* spectrum = gpu.allocate<double>(count);
     auto* wk = gpu.allocate<double>(points);
     auto* occupations = gpu.allocate<double>(count);
     auto* state = gpu.allocate<dev::FermiState>(1);
-    ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), gpu.stream));
     ATV_CUDA_CHECK(cudaMemcpyAsync(spectrum, levels.data(),
                                    count * sizeof(double),
                                    cudaMemcpyHostToDevice, gpu.stream));
     ATV_CUDA_CHECK(
         cudaMemcpyAsync(wk, k, sizeof(k), cudaMemcpyHostToDevice, gpu.stream));
-    dev::DeviceBandSolver::fill_fermi(spectrum, occupations, state, bands, 2,
-                                      127, width, gpu.stream, kind, points, wk);
-    dev::FermiState result{};
-    ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
-                                   cudaMemcpyDeviceToHost, gpu.stream));
-    ATV_CUDA_CHECK(cudaMemcpyAsync(values.data(), occupations,
-                                   count * sizeof(double),
-                                   cudaMemcpyDeviceToHost, gpu.stream));
-    ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
-    EXPECT_EQ(result.failure, 0);
-    EXPECT_NEAR(result.charge, 127., 1e-10);
-    EXPECT_NEAR(result.mu, mu, 1e-11);
-    for (int i = 0; i < count; ++i) {
-        int spin = i / (bands * points), point = i / bands % points;
-        EXPECT_NEAR(
-            values[(point * 2 + spin) * bands + i % bands],
-            weights[i] * electronic::smear_f_spinor(levels[i], mu, width, kind),
-            1e-11);
+    for (auto kind :
+         {electronic::Smearing::fermi_dirac, electronic::Smearing::gaussian}) {
+        const double mu = electronic::find_fermi_level(levels, weights, 127,
+                                                       width, kind, 1, 1.);
+        ATV_CUDA_CHECK(cudaMemsetAsync(state, 0, sizeof(*state), gpu.stream));
+        dev::DeviceBandSolver::fill_fermi(spectrum, occupations, state, bands,
+                                          2, 127, width, gpu.stream, kind,
+                                          points, wk);
+        dev::FermiState result{};
+        ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
+                                       cudaMemcpyDeviceToHost, gpu.stream));
+        ATV_CUDA_CHECK(cudaMemcpyAsync(values.data(), occupations,
+                                       count * sizeof(double),
+                                       cudaMemcpyDeviceToHost, gpu.stream));
+        ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+        EXPECT_EQ(result.failure, 0);
+        EXPECT_NEAR(result.charge, 127., 1e-10);
+        EXPECT_NEAR(result.mu, mu, 1e-11);
+        double entropy = 0;
+        for (int i = 0; i < count; ++i) {
+            entropy +=
+                weights[i]
+                * electronic::smear_entropy_spinor(levels[i], mu, width, kind);
+            int spin = i / (bands * points), point = i / bands % points;
+            EXPECT_NEAR(
+                values[(point * 2 + spin) * bands + i % bands],
+                weights[i]
+                    * electronic::smear_f_spinor(levels[i], mu, width, kind),
+                1e-11);
+        }
+        EXPECT_NEAR(result.entropy_energy, -width * entropy, 1e-11);
     }
 }
 
