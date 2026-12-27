@@ -32,7 +32,7 @@ If archived, read the member from `<slug>.tar.gz`.
 | rks-tddft-python · `excited-states.rks-tddft` | Run `scf/tddft/rks-tddft.py` for `TDDFT(mf).run(n, channel)` after RKS. TDA changes the spectrum. | PySCF 2.15.1, PBE and B3LYP. See `confirm-0a4adaf6c.jsonl`. |
 | selected-ci-python · `post-hf.selected-ci.energy` | `SelectedCI(rhf, select_cutoff=..., ci_coeff_cutoff=...).run(frame)`. Follow `scf/selected-ci/REFERENCE.md` to feed native `SCI` records from `check.cpp` to `replay.py` on stdin. | PySCF 2.15.1, 18 cases. See `confirm-f119b376.jsonl`. |
 | widom-python · `sampling.widom.snapshot` | `Widom.sample(frame)` in `mc/metropolis/widom_snapshot.py`. Check exact attempt counts and the wrong-diameter control. | Analytic free volume, 500,000 trials. See `confirm-7cd19a805.jsonl`. |
-| damped-coulomb-python · `forcefield.coulomb.dsf`, `forcefield.coulomb.wolf` | `PairCoulDSF` and `PairCoulWolf` through Evaluate and zero-step MD. Run `forcefield/damped-coulomb/replay.py`. Preserve its tag-based bond remapping after sorting. | LAMMPS 20250722, 68 cases. See `confirm.jsonl`. |
+| damped-coulomb-python · `forcefield.coulomb.dsf`, `forcefield.coulomb.wolf` | `PairCoulDSF` and `PairCoulWolf` through Evaluate and zero-step MD. Run `forcefield/damped-coulomb/replay.py` once per driver as in [round 19](#round-19-replays). Preserve its tag-based bond remapping after sorting. | LAMMPS 20250722, 68 cases. See `confirm.jsonl`. |
 | charging-work-python · [electrode observables](../../../../docs/roadmap/electrodes.md) | No dedicated catalogue ID at `fcff6e792`. Attach `ChargingWork(electrode_types, potential_V)` with `set_evaluator`. Run pytest `tests/test_charging_work.py` for Evaluate and MD. | MetalWalls equation (6), three energies. See `confirmed.jsonl`. |
 | fr-cg-python · `optimization.fr-cg-python` | Use `Minimize.set_optimizer(CG(alpha, fixed_fletcher_reeves=True))` on a fixed cell. Run `minimizer/fr-cg/replay.py`. | OpenMM and analytic directions, ten records. See `confirm.jsonl`. |
 | adc-ip-python · `excited-states.ip-adc2`, `excited-states.cvs-ip-adc2` | After `rhf.run(frame)`, use `ADC(rhf).ip_adc2(n)` or `cvs_ip_adc2(core_count, n)`. Run `scf/adc/ip_adc2.py`. The catalogue also covers native CUDA roots. | PySCF 2.15.1, six cases including 114 formaldehyde roots. See `compare.stdout` and `verify-pyscf.jsonl`. |
@@ -326,3 +326,32 @@ The entries below describe the runs at the cited revisions.
 | lj-expand · `forcefield.lj-expand` | Use `PairLJExpand(eps, sigma, delta, cutoff, shift)` in Evaluate or MD. Give the neighbor list the physical cutoff `cutoff + delta`. Run `regressions/forcefield/lj-expand/replay.py` for zero-step MD. The `--zero-delta` control must fail. | CPU `13abf36`, `verified.jsonl`, 38 LAMMPS 20250722 records. |
 | pw-bands-dos-cuda · `dft.pw.bands-dos` | Link `regressions/pw/bands-dos/spectrum.cpp` against the PW build and run `spectrum spin-fd 1e-8` from the product root. Set `ATV_BENCH_BANDS_DOS` to the absolute executable path for the live benchmark. The archived sections have no CTest target or regression runner. | CPU C++ `046084ab8`, `ind046.jsonl`, five QE 7.6 comparisons via `Bands.compute` and `Dos.compute`. The slug does not establish CUDA coverage. |
 | rb-proof · [Multi/harmonic torsion (RB)](../../../../docs/roadmap/force-fields.md) | Run `regressions/forcefield/rb-proof/evaluate.py cpu` and repeat with `cuda` in the GPU job. Store raw IDs in the Frame and mount `dihedral.MultiHarmonic(rows)`. Pad the coefficient table with a leading zero row for one-based IDs. | CPU and CUDA Python Evaluate and zero-step MD, `verify-d8e73cb1c.jsonl`, LAMMPS 20250722. For CUDA MD request pressure as in [dimer.py](../dimer.py) before `run(frame, 0)` or the six virials can read as zero. |
+
+## Round 19 replays
+
+Use the [backend lookup](#backend-lookup) for each ID on the product branch.
+UMP2 uses the chapter row. Evidence paths below start in each [slug
+directory](#landed-on-dev), outside `final/`. Run the Python files from the
+product root with the [staged package](#cpu-python-replays). Use HF for the
+SCF clients. Run CUDA cases in the GPU job. CPU-only evidence describes the
+specific entry point exercised.
+
+| Slug and catalogue ID | Entry point and replay | Evidence by backend |
+| --- | --- | --- |
+| viscous · `md.viscous` | Attach `atomiverse.md.FixViscous(gamma, scales)` with `MD.set_evaluator`. Run `benchmarks/compare/viscous/replay.py` for initial drag and continuation. The `--wrong-scale` control must fail. | CPU Python, 15 LAMMPS 20250722 checkpoints in `verify-f001c366.jsonl`. |
+| harmonic-angle-proof · `forcefield.angle-harmonic` | Run `regressions/forcefield/harmonic-angle-proof/proof.py --cuda` for both devices. Index the Harmonic tables by raw angle ID, convert equilibrium angles to radians and request pressure before zero-step CUDA MD. | CPU and CUDA Python Evaluate and MD, 84 paired LAMMPS 20250722 records in `repair-cbc0aed25.jsonl`, rechecked in `verify-cbc0aed25.jsonl`. |
+| cuda-damped-coulomb-python · `forcefield.coulomb.dsf`, `forcefield.coulomb.wolf` | Run `regressions/forcefield/damped-coulomb/replay.py --device "$device" --driver "$driver"` for each combination of `cpu`, `cuda` and `evaluate`, `md`. Defaults cover CPU Evaluate alone. Each invocation checks both styles. | Python, 68 LAMMPS 20250722 cases per driver and device in `138cpu.jsonl` and `138cuda.jsonl`. |
+| rhf-tdhf-python · `excited.tdhf` | After `rhf.run(frame)`, call `atomiverse.scf.TDHF(rhf).run(n, channel)`. Set `d=regressions/scf/tddft/tdhf`. Run `python "$d/tdhf.py" --prefix` separately, then pipe the debug output as shown below. | CPU Python, PySCF 2.15.1 diagnostics in `verify-public.log`. The CUDA catalogue entry does not establish Python coverage. |
+| delta-scf-lowdin · `hf.delta_scf.lowdin` | Run `regressions/scf/uhf/delta-scf/compare_lowdin.py`. Request `UHF.delta_scf(frame, i, count, style, lowdin=True)` and read `lowdin_charge` and `lowdin_spin` on the result. The ground-state accessors describe a different determinant. | CPU Python, six PySCF 2.15.1 cases in `review-a64c41f86/publica64.stdout`. |
+| speed-cuda-ump2 · [UMP2](../../../../docs/roadmap/post-hf.md) | Build `regressions/scf/mp2/ump2-open-shell.cpp` as a standalone HF client. Run without arguments. A CUDA build with `ATV_HAS_CUDA` also runs `cuda::scf::MP2` on UHF. Python MP2 accepts closed-shell references only. | CPU and CUDA C++, PySCF 2.15.1 energies and spin-density preservation in `446bce1ed.jsonl`. See `446bce1ed-verify.jsonl` for profiling. |
+| d3zero-python · `dft.d3zero.forces` | Run `regressions/scf/dispersion/molecular-d3-zero/replay.py`. Use `Evaluate(device="cpu", units="metal").set_evaluator(D3Zero())`. | CPU Python, 20 simple-dftd3 1.7.0 evaluations at `2656cf0bf` in `head-check.jsonl` and `simplify.jsonl`. See [native CPU and CUDA](public-replays.md#molecular-d30) for the separate C++ replay. |
+| nddo-uhf · `semiempirical.am1.uhf` | Run `regressions/semiempirical/am1/python_uhf.py --device "$device"` for `cpu` and `cuda`. Reuse standalone `AM1(multiplicity=mult, device=device)` across warm calls. CUDA supports up to 32 AOs here. | CPU and CUDA Python, five OpenMOPAC 23.2.5 pins in `ff4f1b32d/results.jsonl`. The different density criteria prevent a matched-threshold speed claim. |
+
+For TDHF, the checker needs both the transition records and the solver
+diagnostics. Keep stderr in the pipeline and propagate failures.
+
+```bash
+set -o pipefail
+d=regressions/scf/tddft/tdhf
+ATV_LOG_LEVEL=debug python -u "$d/tdhf.py" 2>&1 | python "$d/check.py"
+```
