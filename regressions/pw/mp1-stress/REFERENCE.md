@@ -260,3 +260,14 @@ and replayed all 28 measurements against the archived pins.
   Reuse that matrix against the Cartesian radial/angular jets for all nine
   derivatives, then include projector normalization. No derivative of μ or
   standalone entropy pressure enters the stationary fixed-charge virial.
+
+### Collinear MP1 after integration with the signed-density convention
+
+The SCF, frozen virial and independent strained orbital contraction use
+the same QE 7.6 spin convention as the [empty-spin controls](../empty-spin/REFERENCE.md#signed-density-convention).
+On each grid point the energy per particle multiplies the signed total
+density. The device reduces the resulting energy per volume directly,
+including points with two negative channels. Normalizing by the positive
+part would lose those contributions. The work is linear in grid size.
+Earlier strain records using the positive-part point law describe the
+earlier Hamiltonian.

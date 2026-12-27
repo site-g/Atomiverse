@@ -2,8 +2,8 @@
 /// @brief Signed collinear MP1 grid samples in Hartree and Bohr.
 #pragma once
 #include "atomiverse/core/precision.h"
+#include "atomiverse/electronic/pbe_parameters.h"
 #include "atomiverse/electronic/vwn5_endpoint.h"
-#include <algorithm>
 #include <cmath>
 
 namespace ATV::cpu::pw::internal {
@@ -17,11 +17,43 @@ struct XcPointOutput {
     AccReal flux[2][3]{};
 };
 
+// QE 7.6 xc_lsda clips (a-b)/|a+b|. Opposite signs saturate the
+// polarization. Two negative channels exchange roles at positive |a+b|.
+// Only the energy per particle is integrated against the signed total.
+#ifdef __CUDACC__
+__host__ __device__
+#endif
+    inline XcPointOutput qe_lsda_point(double a, double b) {
+    const double n = a + b;
+    constexpr double vacuum = 1e-10; // XClib rho_threshold_lda [Bohr^-3]
+    const double magnitude = std::abs(n);
+    if (magnitude <= vacuum)
+        return {};
+    if (n < 0) {
+        const double old_a = a;
+        a = -b;
+        b = -old_a;
+    }
+    if (a <= 0) {
+        a = 0;
+        b = magnitude;
+    } else if (b <= 0) {
+        a = magnitude;
+        b = 0;
+    }
+    const auto point = electronic::internal::signed_lsda_point(a, b);
+    return {n < 0 ? -point.energy_density : point.energy_density,
+            {point.vrho_alpha, point.vrho_beta}};
+}
+
 // QE 7.6 XClib/qe_funct_corr_lda_lsda.f90, pw_spin. These rounded
 // PW92 coefficients and the exact endpoint differ from libxc's PW_MOD.
 // Compute all radial terms once, even when gcc_spin caps the polarization.
-inline XcPointOutput qe_spin_gga(const XcPointInput& input,
-                                 electronic::PbeParameters params) {
+#ifdef __CUDACC__
+__host__ __device__
+#endif
+    inline XcPointOutput qe_spin_gga(const XcPointInput& input,
+                                     electronic::PbeParameters params) {
     using namespace electronic::internal;
     XcPointOutput out;
     const double a = input.rho[0], b = input.rho[1], n = a + b;
@@ -70,7 +102,7 @@ inline XcPointOutput qe_spin_gga(const XcPointInput& input,
         return Correlation{e, {v + (1 - z) * dz, v - (1 + z) * dz}, up, down};
     };
     const double raw = (a - b) / magnitude;
-    const double z = std::clamp(raw, -1., 1.);
+    const double z = std::fmax(-1., std::fmin(raw, 1.));
     const auto local = correlation(z);
     const double ex = -kSlaterExchange * root;
     out.energy = n
@@ -108,7 +140,7 @@ inline XcPointOutput qe_spin_gga(const XcPointInput& input,
     // physical endpoints (QE 7.6 XClib/qe_funct_corr_gga.f90).
     if (n <= threshold || std::sqrt(norm) <= threshold || std::abs(raw) > 1)
         return out;
-    const double capped = std::clamp(z, threshold - 1, 1 - threshold);
+    const double capped = std::fmax(threshold - 1, std::fmin(z, 1 - threshold));
     const auto c = capped == z ? local : correlation(capped);
     const double phi = .5 * (c.up * c.up + c.down * c.down),
                  phi3 = phi * phi * phi;

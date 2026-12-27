@@ -9,6 +9,7 @@
 ///        covariance. No SCF, no bands.
 #include "atomiverse/core/mat3.h"
 #include "atomiverse/cpu/planewave/internal/pw_setup.h"
+#include "atomiverse/cpu/planewave/internal/qe_spin_gga.h"
 #include "atomiverse/cpu/planewave/internal/xc_builder.h"
 #include "atomiverse/cpu/planewave/internal/xc_quadrature.h"
 #include "atomiverse/cuda/device/error.cuh"
@@ -428,6 +429,32 @@ TEST(XcFrozenVirial, EvaluatePbeFrozenVirialMatchesAffineEnergyDerivative) {
             direct.gdotflux, direct.minrho, maxshear, g.nx, g.ny, g.nz, qx, qy,
             qz, gpu.bytes);
     }
+}
+
+TEST(XcFrozenVirial, EvaluateMp1SpinGridIntegratesSignedTotals) {
+    Resources gpu;
+    dev::FrozenSpinWorkspaceView view{};
+    const std::vector<double> a{.12, -.05, 0}, b{-.02, -.02, 0};
+    view.rho[0] = gpu.upload(a);
+    view.rho[1] = gpu.upload(b);
+    view.energy = gpu.alloc<double>(1);
+    for (auto& v : view.v)
+        v = gpu.alloc<double>(a.size());
+    dev::evaluate_mp1_spin_grid(cpu::xc::XCType::LSDA, view, a.size(), .25,
+                                gpu.stream);
+    double energy, potential[3];
+    ATV_CUDA_CHECK(cudaMemcpyAsync(&energy, view.energy, sizeof(double),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaMemcpyAsync(potential, view.v[1], sizeof(potential),
+                                   cudaMemcpyDeviceToHost, gpu.stream));
+    ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+    double expected = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const auto point = host::qe_lsda_point(a[i], b[i]);
+        expected += .25 * point.energy;
+        EXPECT_NEAR(potential[i], point.potential[1], 1e-12);
+    }
+    EXPECT_NEAR(energy, expected, 1e-12);
 }
 
 TEST(XcFrozenVirial, EvaluateSpinFrozenVirialMatchesAffineEnergyDerivative) {

@@ -547,6 +547,8 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
                                 pulay_depth, xc, spin_polarized, n_alpha,
                                 n_beta, n_elec,
                                 static_cast<cudaStream_t>(ctx.stream));
+    den.mp1 =
+        smearing == electronic::Smearing::methfessel_paxton && mp_order == 1;
     // The constructor threshold serves the resident graph and the
     // fixed-threshold paths: the shared CPU/CUDA band residual target.
     internal::DeviceBandSolver solver(

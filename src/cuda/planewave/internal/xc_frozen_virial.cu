@@ -1,3 +1,4 @@
+#include "atomiverse/cpu/planewave/internal/qe_spin_gga.h"
 #include "atomiverse/cuda/device/compat/cub/block/block_reduce.cuh"
 #include "atomiverse/cuda/device/error.cuh"
 #include "atomiverse/cuda/planewave/internal/grid_map.cuh"
@@ -121,7 +122,50 @@ __global__ void reduce_spin_w(FrozenSpinWorkspaceView w, int n, bool gga) {
     if (threadIdx.x == 0)
         w.virial_partials[lane * gridDim.x + blockIdx.x] = total;
 }
+
+// Signed total density can vanish or be negative. Accumulate the point
+// energy itself instead of dividing it by a projected electron count.
+template <bool Gga>
+__global__ void mp1_spin_grid(FrozenSpinWorkspaceView w, int nr, double dv,
+                              electronic::PbeParameters params) {
+    const int i = blockIdx.x * block + threadIdx.x;
+    double energy = 0;
+    if (i < nr) {
+        cpu::pw::internal::XcPointInput input{{w.rho[0][i], w.rho[1][i]}};
+        if constexpr (Gga)
+            for (int s = 0; s < 2; ++s)
+                for (int d = 0; d < 3; ++d)
+                    input.gradient[s][d] = w.flux[s][d][i];
+        const auto point =
+            Gga ? cpu::pw::internal::qe_spin_gga(input, params)
+                : cpu::pw::internal::qe_lsda_point(input.rho[0], input.rho[1]);
+        energy = point.energy;
+        for (int s = 0; s < 2; ++s) {
+            w.v[s][i] = point.potential[s];
+            if constexpr (Gga)
+                for (int d = 0; d < 3; ++d)
+                    w.flux[s][d][i] = point.flux[s][d];
+        }
+    }
+    using Sum = cub::BlockReduce<double, block>;
+    __shared__ Sum::TempStorage temp;
+    energy = Sum(temp).Sum(energy);
+    if (!threadIdx.x)
+        atomicAdd(w.energy, dv * energy);
+}
 } // namespace
+
+void evaluate_mp1_spin_grid(cpu::xc::XCType type, FrozenSpinWorkspaceView w,
+                            int nr, double dv, cudaStream_t stream) {
+    ATV_CUDA_CHECK(cudaMemsetAsync(w.energy, 0, sizeof(double), stream));
+    if (type == cpu::xc::XCType::LSDA)
+        mp1_spin_grid<false><<<(nr + block - 1) / block, block, 0, stream>>>(
+            w, nr, dv, electronic::PbeParameters{});
+    else
+        mp1_spin_grid<true><<<(nr + block - 1) / block, block, 0, stream>>>(
+            w, nr, dv, cpu::xc::pbe_parameters(type));
+    ATV_CUDA_CHECK(cudaGetLastError());
+}
 void evaluate_lsda_frozen_virial(cpu::xc::XCType type, FFTPlan3D& quadrature,
                                  const int* h, const int* k, const int* l,
                                  int ng, const cufftDoubleComplex* rho_orb,
@@ -203,7 +247,7 @@ void evaluate_spin_frozen_virial(
     const int* l, const double* gx, const double* gy, const double* gz, int ng,
     const cufftDoubleComplex* alpha, const cufftDoubleComplex* beta,
     double density_scale, double omega, FrozenSpinWorkspaceView w,
-    cudaStream_t stream) {
+    cudaStream_t stream, bool mp1) {
     const bool gga = cpu::xc::has_pbe_correlation(type);
     if ((!cpu::xc::internal::is_slater_lsda(type) && !gga) || ng < 1
         || !std::isfinite(omega) || omega <= 0 || !std::isfinite(density_scale)
@@ -232,7 +276,10 @@ void evaluate_spin_frozen_virial(
                                     cudaMemcpyDeviceToDevice, stream));
             }
     }
-    if (gga)
+    const double dV = omega / fft.nr();
+    if (mp1)
+        evaluate_mp1_spin_grid(type, w, fft.nr(), dV, stream);
+    else if (gga)
         ATV::cuda::xc::xc_pbe_spin_grid(
             type, w.rho[0], w.rho[1], w.flux[0][0], w.flux[0][1], w.flux[0][2],
             w.flux[1][0], w.flux[1][1], w.flux[1][2], w.v[0], w.v[1], w.epsilon,
@@ -241,9 +288,9 @@ void evaluate_spin_frozen_virial(
         ATV::cuda::xc::xc_lsda_spin_grid(type, w.rho[0], w.rho[1], w.v[0],
                                          w.v[1], w.epsilon, fft.nr(), stream);
     ATV_CUDA_CHECK(cudaGetLastError());
-    const double dV = omega / fft.nr();
-    ATV::cuda::xc::xc_energy_spin(w.rho[0], w.rho[1], w.epsilon, fft.nr(), dV,
-                                  w.energy, w.energy_partials, stream);
+    if (!mp1)
+        ATV::cuda::xc::xc_energy_spin(w.rho[0], w.rho[1], w.epsilon, fft.nr(),
+                                      dV, w.energy, w.energy_partials, stream);
     ATV_CUDA_CHECK(cudaGetLastError());
     const int partial_count = virial_blocks(fft.nr());
     reduce_spin_w<<<dim3(partial_count, 6), block, 0, stream>>>(w, fft.nr(),

@@ -162,32 +162,6 @@ XcPointOutput evaluate_point(cpu::xc::XCType xc, bool gga,
     return result;
 }
 
-// QE 7.6 xc_lsda clips (a-b)/|a+b|. Opposite signs saturate the
-// polarization. Two negative channels exchange roles at positive |a+b|.
-// Only the energy per particle is integrated against the signed total.
-XcPointOutput qe_lsda_point(double a, double b) {
-    const double n = a + b;
-    constexpr double vacuum = 1e-10; // XClib rho_threshold_lda [Bohr^-3]
-    const double magnitude = std::abs(n);
-    if (magnitude <= vacuum)
-        return {};
-    if (n < 0) {
-        std::swap(a, b);
-        a = -a;
-        b = -b;
-    }
-    if (a <= 0) {
-        a = 0;
-        b = magnitude;
-    } else if (b <= 0) {
-        a = magnitude;
-        b = 0;
-    }
-    const auto point = electronic::internal::signed_lsda_point(a, b);
-    return {n < 0 ? -point.energy_density : point.energy_density,
-            {point.vrho_alpha, point.vrho_beta}};
-}
-
 void add_point_virial(const XcPointInput& input, const XcPointOutput& point,
                       AccReal dV, std::array<AccReal, 6>& virial) {
     constexpr int aa[6] = {0, 1, 2, 0, 0, 1};

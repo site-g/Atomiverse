@@ -1,5 +1,6 @@
 #pragma once
 #include "atomiverse/cpu/planewave/internal/pw_final_state.h"
+#include "atomiverse/cpu/planewave/internal/qe_spin_gga.h"
 #include "atomiverse/cpu/planewave/internal/xc_quadrature.h"
 #include "atomiverse/electronic/vwn5_endpoint.h"
 #include <fftw3.h>
@@ -147,6 +148,17 @@ struct StrainSample {
         for (std::size_t r = 0; r < size; ++r) {
             const auto& a = fields[r];
             const auto& b = fields[r + (spins - 1) * size];
+            if (spins == 2) {
+                XcPointInput input{{a[0], b[0]},
+                                   {{a[1], a[2], a[3]}, {b[1], b[2], b[3]}}};
+                const auto term =
+                    qe_spin_gga(input, xc::pbe_parameters(method.xc)).energy
+                    - compensation;
+                const auto next = exc + term;
+                compensation = (next - exc) - term;
+                exc = next;
+                continue;
+            }
             const electronic::internal::ProjectedSpinDensity density(a[0],
                                                                      b[0]);
             if (density.vacuum())

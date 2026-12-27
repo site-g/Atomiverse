@@ -1090,7 +1090,8 @@ struct FrozenFunctionalWorkspace::Impl {
                 evaluate_spin_frozen_virial(
                     functional, *quad, dh, dk, dl, Gview.x, Gview.y, Gview.z,
                     ng0, fields.density[0], fields.density[1], 1, volume_bohr,
-                    spin_xc, stream);
+                    spin_xc, stream,
+                    filling == electronic::Smearing::methfessel_paxton);
             else if (cpu::xc::is_gga(functional))
                 evaluate_pbe_frozen_virial(
                     functional, *quad, dh, dk, dl, Gview.x, Gview.y, Gview.z,

@@ -177,6 +177,7 @@ class DeviceDensity {
     /// @brief V_eff(G) = V_loc + V_H + V_xc, then the UNNORMALIZED c2r to
     ///        V_eff(r) [Hartree]. Mirrors `VeffBuilder::step`.
     void assemble_veff();
+    bool mp1 = false;
     class TsDispersion* ts = nullptr;
     void update_ts();
 

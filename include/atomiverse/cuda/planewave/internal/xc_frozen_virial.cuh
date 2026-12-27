@@ -54,8 +54,12 @@ struct FrozenSpinWorkspaceView {
     double *energy, *energy_partials, *virial_partials;
     FrozenOperatorVirial* output;
 };
-// Positive-spin LSDA/PBE-family pure tensor; negative/floor endpoints are not
-// qualified by the current evidence. Both spin slots and all scaled/rho/v/
+// MP1 uses the signed QE point energy directly. Flux buffers hold the
+// incoming gradients and are overwritten with the corresponding fluxes.
+void evaluate_mp1_spin_grid(cpu::xc::XCType, FrozenSpinWorkspaceView, int,
+                            double, cudaStream_t);
+
+// LSDA/PBE-family pure tensor. Both spin slots and all scaled/rho/v/
 // raw-gradient/flux buffers are mutually disjoint and do not overlap the
 // immutable inputs. Caller owns scratch and FFT bound to this exact stream.
 // No allocations, host copies or synchronization. GGA: six nr D2D gradient
@@ -65,6 +69,7 @@ void evaluate_spin_frozen_virial(cpu::xc::XCType, FFTPlan3D&, const int*,
                                  const double*, const double*, int,
                                  const cufftDoubleComplex*,
                                  const cufftDoubleComplex*, double, double,
-                                 FrozenSpinWorkspaceView, cudaStream_t);
+                                 FrozenSpinWorkspaceView, cudaStream_t,
+                                 bool mp1 = false);
 
 } // namespace ATV::cuda::pw::internal

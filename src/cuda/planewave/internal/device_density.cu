@@ -35,6 +35,7 @@
 #include "atomiverse/cuda/planewave/internal/grid_map.cuh"
 #include "atomiverse/cuda/planewave/internal/poisson.cuh"
 #include "atomiverse/cuda/planewave/internal/veff.cuh"
+#include "atomiverse/cuda/planewave/internal/xc_frozen_virial.cuh"
 #include "atomiverse/cuda/xc/xc_lsda.cuh"
 #include "atomiverse/cuda/xc/xc_pbe.cuh"
 
@@ -1259,28 +1260,46 @@ void DeviceDensity::spin_xc(const cufftDoubleComplex* up,
     if (gga_) {
         gradients(density[0], d_grad_r_);
         gradients(density[1], d_grad_dn_r_);
-
-        // Pointwise collinear PBE + flux assembly (grads → fluxes).
-        // E_xc uses local ε_xc before the divergence correction (CPU order).
-        ::ATV::cuda::xc::xc_pbe_spin_grid(
-            xc_, d_rho_spin_r_[0], d_rho_spin_r_[1], d_grad_r_, d_grad_r_ + nr,
-            d_grad_r_ + 2ULL * nr, d_grad_dn_r_, d_grad_dn_r_ + nr,
-            d_grad_dn_r_ + 2ULL * nr, d_grad_r_ + 3ULL * nr,
-            d_grad_dn_r_ + 3ULL * nr, d_exc_r_, nr, stream_);
-        ::ATV::cuda::xc::xc_energy_spin(d_rho_spin_r_[0], d_rho_spin_r_[1],
-                                        d_exc_r_, nr, dV, d_scalars_ + 0,
-                                        d_xc_partials_, stream_);
-
+    }
+    if (mp1) {
+        FrozenSpinWorkspaceView view{};
+        view.energy = d_scalars_;
+        for (int s = 0; s < 2; ++s) {
+            view.rho[s] = d_rho_spin_r_[s];
+            auto* grad = s ? d_grad_dn_r_ : d_grad_r_;
+            view.v[s] = gga_ ? grad + 3ULL * nr : d_V_xc_spin_r_[s];
+            if (gga_)
+                for (int d = 0; d < 3; ++d)
+                    view.flux[s][d] = grad + size_t(d) * nr;
+        }
+        evaluate_mp1_spin_grid(xc_, view, nr, dV, stream_);
+    }
+    if (gga_) {
+        if (!mp1) {
+            // Pointwise collinear PBE + flux assembly (grads → fluxes).
+            // E_xc uses local ε_xc before the divergence correction (CPU order).
+            ::ATV::cuda::xc::xc_pbe_spin_grid(
+                xc_, d_rho_spin_r_[0], d_rho_spin_r_[1], d_grad_r_,
+                d_grad_r_ + nr, d_grad_r_ + 2ULL * nr, d_grad_dn_r_,
+                d_grad_dn_r_ + nr, d_grad_dn_r_ + 2ULL * nr,
+                d_grad_r_ + 3ULL * nr, d_grad_dn_r_ + 3ULL * nr, d_exc_r_, nr,
+                stream_);
+            ::ATV::cuda::xc::xc_energy_spin(d_rho_spin_r_[0], d_rho_spin_r_[1],
+                                            d_exc_r_, nr, dV, d_scalars_ + 0,
+                                            d_xc_partials_, stream_);
+        }
         project_gga(d_grad_r_, d_V_xc_spin_G_[0]);
         project_gga(d_grad_dn_r_, d_V_xc_spin_G_[1]);
     } else {
-        // Pointwise collinear LSDA + E_xc (real-space).
-        ::ATV::cuda::xc::xc_lsda_spin_grid(
-            xc_, d_rho_spin_r_[0], d_rho_spin_r_[1], d_V_xc_spin_r_[0],
-            d_V_xc_spin_r_[1], d_exc_r_, nr, stream_);
-        ::ATV::cuda::xc::xc_energy_spin(d_rho_spin_r_[0], d_rho_spin_r_[1],
-                                        d_exc_r_, nr, dV, d_scalars_ + 0,
-                                        d_xc_partials_, stream_);
+        if (!mp1) {
+            // Pointwise collinear LSDA + E_xc (real-space).
+            ::ATV::cuda::xc::xc_lsda_spin_grid(
+                xc_, d_rho_spin_r_[0], d_rho_spin_r_[1], d_V_xc_spin_r_[0],
+                d_V_xc_spin_r_[1], d_exc_r_, nr, stream_);
+            ::ATV::cuda::xc::xc_energy_spin(d_rho_spin_r_[0], d_rho_spin_r_[1],
+                                            d_exc_r_, nr, dV, d_scalars_ + 0,
+                                            d_xc_partials_, stream_);
+        }
         // V_xc_σ(r) → V_xc_σ(G)
         for (int s = 0; s < 2; ++s) {
             xc_fft_.r2c(d_V_xc_spin_r_[s], d_half_);
