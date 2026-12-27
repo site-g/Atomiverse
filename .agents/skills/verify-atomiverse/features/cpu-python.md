@@ -616,6 +616,52 @@ start at the capability evidence root, directly under each slug without
   and LAMMPS comparisons. CUDA lacks a separate gradient threshold,
   so the 48-atom timing cannot establish matched convergence.
 
+## Round 28 replays
+
+Read each ID through the [backend lookup](#backend-lookup) on the product
+revision. Paths below start at the [evidence root](#landed-on-dev) without
+`final/`. Run paired clients with the CUDA extension in the GPU job.
+
+- **`sampling.umbrella.python`** — Follow [umbrella windows](README.md#umbrella-windows)
+  for the CPU Python replay. See `umbrella-python-finish/jobs.jsonl` and
+  `umbrella-python/opt3-finish-cf63b014a.jsonl`. The native CUDA check
+  covers C++ registration only.
+- **`mk` and `chelpg`** — Use the [round 25](#round-25-replays) CPU Python
+  client. For paired native fits build `regressions/scf/properties/h2o_esp.cpp`
+  with CUDA enabled. Run the binary from `regressions/scf/properties` beside
+  its data files. Check both molecular and supplied potentials. Refit
+  the archived samples to separate PySCF regeneration noise from fit errors.
+  See `speed-esp-fit/verify-a9a4dd868.jsonl` for PySCF 2.15.1 and FP64 parity.
+- **`sampling.fep.public`** — Run
+  `python -B regressions/sampling/free-energy/fep_public.py --device cuda`.
+  This also drives CPU. Check both endpoint derivatives and the final Frame
+  at B for LJSoft and CoulSoft. See `cuda-fep-public/7ef319e.jsonl` for
+  12 OpenMM Reference windows.
+- **[Potential profile](../../../../docs/roadmap/electrodes.md)** — Read the
+  Ψ(z) row on dev as this observer has no dedicated catalogue ID. Run
+  `python -B -m pytest -q tests/test_potential_profile.py` from the copied
+  Python tree. Confirm both device parameters ran. Without `_CudaMD` the
+  fixture selects CPU alone. Attach `md.PotentialProfile` to local MD with
+  `set_observer`. See `cuda-potential-profile-python/verify-b7fd.jsonl`
+  for the signed two-sheet solution, snapshot ownership and box edits.
+- **`hf.mulliken`** — Run
+  `python -B regressions/scf/properties/mulliken-ground/check.py` on CPU.
+  After RHF or UHF convergence, unpack `charges, spins = method.mulliken()`.
+  Check both sums and each atom. See `mulliken-ground-python/verify-bc577af94.jsonl`
+  for six PySCF 2.15.1 Cartesian and spherical comparisons.
+- **`optimization.fire-python`** — Run
+  `python -B regressions/minimizer/fire-quadratic/replay.py --cuda` for
+  both devices. Check clipping, mixing, reset and the first stopping move.
+  See `cuda-fire-trajectory-proof/verified-c301.jsonl` for 12 analytic
+  checkpoints and OpenMM force and energy pins.
+- **`dft.pw.ts`** — Follow the Python commands in
+  `regressions/pw/ts-dispersion/REFERENCE.md` under “Public replay and limits”.
+  Pass `PW` and `CudaPW` as positional method names to `replay.py` with
+  all ten input decks. Run from the product root for the Si pseudopotential.
+  Filter case records before passing both files to the QE checker. See
+  `pw-ts-dispersion/verify-a7af94b8b.jsonl` for QE 7.6 energies, forces,
+  stress and site volumes.
+
 ## Round 27 replays
 
 Read each ID through the [backend lookup](#backend-lookup) on the product

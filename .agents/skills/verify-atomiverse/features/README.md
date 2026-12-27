@@ -9,6 +9,10 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 28 replays](cpu-python.md#round-28-replays) for umbrella windows,
+ESP fits, soft-core perturbations, potential profiles, Mulliken populations,
+FIRE trajectories and periodic TS dispersion.
+
 See [round 27 replays](cpu-python.md#round-27-replays) for GPW spectra and
 weighted DOS, wall reflection, electrostatic QM/MM, Widom and electrode charge.
 
@@ -113,20 +117,21 @@ It reads the archived pins directly. Check positions and velocities by
 tag at steps 0–20, after 7 + 13 steps and after one 20-step run. Ordinary
 Verlet must miss the first drift. See `nve-limit-python/final/confirm.jsonl`.
 
-### Umbrella windows (umbrella-python handoff)
+### Umbrella windows
 
-Use the handed-over branch at `885fbff0e` with PATH, EVALUATE and MD enabled.
+Enable PATH, EVALUATE and MD. Check `sampling.umbrella.python` through the
+[backend lookup](cpu-python.md#backend-lookup).
 The [native CUDA replay](public-replays.md#restraints) uses C++ registration.
 For CPU Python, pass atom tags to `av.DistanceCV`, `av.AngleCV` or
 `av.DihedralCV`, then call `driver.set_evaluator(av.HarmonicBias(cv, k, center))`.
 Use metal units and keep the signed dihedral displacement unwrapped.
 
 Run `/opt/atv-venv/bin/python -B regressions/sampling/umbrella/umbrella_python.py`.
-The 56 OpenMM comparisons cover `Evaluate.run(frame)` and `MD.run(frame, 0)`
+The 84 OpenMM comparisons cover `Evaluate.run(frame)` and `MD.run(frame, 0)`
 with both row orders. MD needs a VelocityVerlet integrator even at zero steps.
-Both controls that wrap the branch-cut displacement must fail. See
-`umbrella-python/verify-885fbff0.jsonl`. This handoff supplies no CUDA
-Python evidence.
+Keep the planar trans cases and both adjacent orientations. Wrapping the
+signed displacement changes the energy. See [round 28](cpu-python.md#round-28-replays)
+for the landed CPU Python evidence.
 
 ## Closed-shell full CI (fci-python)
 
