@@ -355,3 +355,30 @@ set -o pipefail
 d=regressions/scf/tddft/tdhf
 ATV_LOG_LEVEL=debug python -u "$d/tdhf.py" 2>&1 | python "$d/check.py"
 ```
+
+## Round 20 replays
+
+Use the [backend lookup](#backend-lookup) on the product revision for each
+catalogue ID. Chapter links identify features without a dedicated ID.
+Evidence paths start in each [slug directory](#landed-on-dev), outside
+`final/`. These records describe the interfaces exercised at the cited
+revisions. The CASCI and normal-mode decisions in the [historical
+controls](public-api-prerequisites.md#read-only-replay) are resolved.
+
+Run Python clients from the product root with the [staged package](#cpu-python-replays).
+Use HF for molecular electronic structure and PW for the periodic example.
+Run pytest paths relative to the staged Python tree. Run the merge check
+from the coordinator after the job, as described in [the skill](../SKILL.md#verifying-the-prerequisite-procedure-itself).
+
+| Slug and catalogue ID | Public call and replay | Evidence by backend |
+| --- | --- | --- |
+| bond-harmonic-type-bounds · [Harmonic bond / angle](../../../../docs/roadmap/force-fields.md) | Run pytest `tests/test_evaluate_mirrors.py -k harmonic_bond`. Evaluate rejects unequal `bond.Harmonic(K, r0)` lengths at attachment and missing raw type indices at run time. | CPU passed six LAMMPS 20250722 dimers. CUDA passed four separated dimers and failed both coincident cases at this revision. See `verify-89279ae96.jsonl` and the separate `cuda-bond-harmonic-coincident-zero-rest` item. |
+| casci-python · `post-hf.casci.energy` | Run `regressions/scf/multireference/casci.py`. Read active energy from `CASCI(rhf).run(frame, ncas=2, nelecas=2).e_cas` and total energy from `e_casci`, both in Hartree. | CPU Python, H₂ and water against PySCF 2.15.1 in `87e9a777.jsonl`. |
+| pw-pbe-fixed-empty-mesh · [PW PBE fixed empty-spin mesh](../../../../docs/roadmap/dft.md) | Follow the 4.20 Å triplet H₂ example and comparison in `regressions/pw/empty-spin/REFERENCE.md`. Match the empty minority channel at all eight k points to `pbe-mesh-polarized`. Keep the cold-start failure. The shell crossing under strain excludes stress. | CPU Python energy and forces and C++ occupation witness against QE 7.6 in `f96763409.jsonl`. |
+| direct-rpa-python · `excited-states.direct-rpa` | With equal OpenMP thread counts for both programs run `python -m benchmarks.compare.direct_rpa`. After RHF convergence, `scf.DirectRPA(rhf).run().omega_ha` gives all singlet poles. | CPU Python, 640 poles for eight waters against PySCF 2.15.1 in `verify-8db8cd1e9.jsonl`. |
+| scs-mp2-python · [SCS-MP2 / SOS-MP2](../../../../docs/roadmap/post-hf.md) | Run pytest `tests/test_hf_bindings.py -k mp2_spin_scaling`. Pass `os_scale` and `ss_scale` to `scf.MP2(rhf, **scales)`. The raw channels stay unscaled. | CPU Python against PySCF 2.15.1 in `results.jsonl`. See `replay.txt` for native CUDA diagnostics. CUDA Python at 428e2fed1 accepts unit scales only. |
+| d4-molecular-python · `dft.d4.molecular` | Run `regressions/scf/dispersion/d4-molecular.py`. Compare `D4(charge=charge, s9=s9).forces(frame)` to the negative gradient and check the ATM difference. | CPU Python and native CUDA, six dftd4 4.3.1 records in `verify-f76c156c5.jsonl`. |
+| normal-modes-live · `normal-modes` | Run pytest `tests/test_vib.py -k run_from_cartesian`. Call `Hessian().run_from_cartesian(frame, matrix)` with a float64 Cartesian Hessian in eV/Å². The separate `regressions/response/vibrations/check_normal_modes.py` requires the compiled `normal_modes.cpp` client as its argument. | CPU Python and C++ in `verify-964e2aa39.jsonl`. Use the electronic oracle interpreter for byte comparisons of versioned pins. |
+| split-src-cpu-scf-internal-integral-derivatives-cpp · `hf.rhf.gradient`, `hf.uhf.gradient`, `hf.rhf.hessian`, `hf.uhf.hessian` | Reuse the RHF and UHF force comparisons in `benchmarks/scf/hf.py` and the Hessian replay commands in `verify/reg.cmd`. The split adds no public call. | CPU PySCF force comparisons and archived Hessian checks in `verify/comparison` and `verify/reg.out`. |
+| cuda-const-pot-bo · `electrodes.bo-cholesky` | Run the CPU and CUDA builds of `regressions/md/constant-potential/const-pot-bo-constrained.cpp`. Give `check_const_pot_bo.py` in that directory the CPU output first and CUDA second. Repeat separately with `bo.rebuild_matrix_every_step = true` in the scratch client. | Public C++ MD, 24 constrained records per backend per replay against analytic minima and paired outputs in `verify-4c7db2d29.jsonl`. |
+| optb88-molecular-python · `dft.rks.energy`, `dft.uks.energy`, `dft.rks.gradient`, `dft.uks.gradient` | Run pytest `tests/test_scf.py -k optb88_molecular_selector`. Set `xc="OptB88VdW"` on RKS or UKS. Molecular coverage is semilocal with original PW92 and excludes nonlocal correlation and dispersion. | CPU Python, PySCF 2.15.1 and LibXC 7.2.2 in `verify-e28d0727f/comparison.txt` and `verify-e28d0727f/pins.jsonl`. |

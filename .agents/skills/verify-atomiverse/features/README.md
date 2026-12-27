@@ -9,6 +9,10 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 20 replays](cpu-python.md#round-20-replays) for harmonic bond validation,
+CASCI, fixed-spin PW, direct RPA, spin-scaled MP2, D4, normal modes, HF derivatives,
+constant-potential electrodes and molecular optB88.
+
 See [round 19 replays](cpu-python.md#round-19-replays) for viscous drag, harmonic angles,
 DSF and Wolf, RHF TDHF, excited UHF populations, UMP2, D3(0) and unrestricted AM1.
 
