@@ -947,3 +947,34 @@ above and run pytest from the copied Python tree.
   Evaluate or MD driver in metal units. Check MetalWalls equation (6),
   gauge shifts and unchanged forces. See
   `cuda-charging-work-python/verify6adeff.jsonl`.
+
+## Round 35 replays
+
+Resolve each ID for both backends using [backend lookup](#backend-lookup)
+in the product checkout. Evidence paths start at the parent of the slug
+in [Landed on dev](#landed-on-dev). Use the staged Python package.
+The first table records CPU runs only. It makes no CUDA claim.
+
+| Catalogue ID | Public replay and checks | Evidence |
+| --- | --- | --- |
+| `md.fix-lineforce`, `md.fix-planeforce` | Run `python benchmarks/compare/force_projection/replay.py` for LAMMPS first-kick and type selection checks. The control adds `--swap`. | `force-projection/03912162e.jsonl` |
+| `forcefield.pair-table` | Use `benchmarks/compare/pair-table/replay.py` for Evaluate and MD. Keep the independent radial-force column from LAMMPS. | `tabulated-pair/verify-c76d357.jsonl` |
+| `forcefield.tersoff` | Run `OMP_NUM_THREADS=1 python -m benchmarks.compare.tersoff-lammps.compare` against LAMMPS. Exercise MD registration as well as Evaluate. | `tersoff/verify-md.jsonl` |
+| `dft.gpw.periodic` | Use `benchmarks/periodic/gpw_uks_python.py` for Γ UKS. Check signed `result.mulliken_spin` and the H₃ forces against CP2K. | `gpw-uks-python/verify.out` |
+| `dft.uks.energy`, `dft.uks.gradient` | Use `benchmarks/scf/dft.py` for PBEsol. Check the 23-atom OH chain against PySCF with 40α and 39β and compare spin squared. | `pbesol-oh-chain-state/results.jsonl` |
+| `multiscale.oniom-three` | Use `regressions/multiscale/oniom_three/compare.py` with nested Frame masks. Check signed cap forces against PySCF and OpenMM. | `oniom-three/verify411.command` and `verify411.ref` |
+| `post-hf.casscf.energy` | Check the water dimer with the multireference replay under `regressions/scf/`. Compare optimized AO density with the tightened PySCF CI pin. | `casscf-water-dimer-convergence/verify-head.jsonl` |
+| `excited-states.rhf.cis` | Use `benchmarks/scf/hf.py` for eight roots in each spin channel on both water chains. Compare PySCF spectra and check restart residuals. | `rhf-cis-davidson-restart/verify-acceptance.jsonl` |
+| `semiempirical.gfn2` | Use `regressions/semiempirical/gfn2-xtb/public.py` for Gly24 and Gly53 against xtb 6.8.0. Neither chain samples the narrow switching intervals. | `gfn2-long-chain-energy/verify.log` |
+| `hf.uhf.energy` | Use `regressions/scf/uhf/oh-chain/compare.py` with spherical MINAO and matching PySCF mixing to select the same determinant. | `uhf-oh-chain-state-selection/recheck.log` |
+| `dft.pw.blyp` | Run `python -m benchmarks.periodic.pw_python --blyp` for QE Fermi–Dirac stress. Include magnetic H₃ and the PBE controls. | `pw-periodic-blyp/verify-39eb7d62.jsonl` |
+| `dft.pw.dfpt-mp` | Use `regressions/response/dfpt/mp_gamma.py` for restricted Γ MP1 and Gaussian smearing against QE. Preserve signed occupations. | `pw-dfpt-mp/replay.jsonl` |
+
+### Paired CPU and CUDA evidence
+
+| Catalogue ID or roadmap section | Public replay and checks | Evidence |
+| --- | --- | --- |
+| `longrange.ewald-2d` | Run `python regressions/longrange/ewald-2d/ewald-2d.py --device both`. Keep the CUDA MD pressure recorder for all six virials. Regenerate Parry pins with the electronic oracle Python for mpmath. | `cuda-ewald-2d-python/2905be1a5/results.jsonl` |
+| `forcefield.angle-charmm` | Run `python regressions/forcefield/angle-charmm/proof.py --cuda` for both Evaluate and MD against LAMMPS. Include zero and nonzero Urey–Bradley coefficients. | `cuda-angle-charmm/ac221ea26.jsonl` |
+| [NDDO](../../../../docs/roadmap/semiempirical.md#1-nddo) | Pair the public Python calls with `regressions/semiempirical/nddo_first_stop.cpp`. Check the first qualifying iteration on both backends and use the archived OpenMOPAC pins. SQM supplied timings only. | `cuda-nddo-device-convergence/verify-7d54c1f1e.jsonl` |
+| `hf.rhf.energy` | The CUDA eigensolver split adds no capability row. Use the archived `replay.py` beside the results for public RHF against PySCF. The solver now lives in `src/cuda/linalg/`. | `split-src-cuda-scf-eigen-solver-cu/results.jsonl` |

@@ -9,6 +9,9 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 35 replays](cpu-python.md#round-35-replays) for force projections,
+PairTable, Tersoff, Ewald2D, CHARMM angles and electronic structure.
+
 See [round 34 replays](cpu-python.md#round-34-replays) for PME, polarized PW,
 GFN1, Morse bond counts, dilute PBE and charging work.
 
