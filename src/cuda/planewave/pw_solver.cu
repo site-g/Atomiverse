@@ -911,9 +911,10 @@ PW::evaluate_electronic_(const cpu::Frame& frame,
         result_.n_elec_occ = n_elec;
 
     if (frozen) {
+        auto* parent = this->borrowed_backend_ ? &device : nullptr;
+        frozen->enqueue(den, solver, result_, parent);
         const auto status =
-            frozen->finish(den, solver, result_, forces_out, stress_out,
-                           this->borrowed_backend_ ? &device : nullptr);
+            frozen->retrieve(forces_out, parent ? nullptr : stress_out);
         if (resident)
             publish_scf(frozen->scf_result());
         if (status == internal::FrozenFinishResult::complete) {

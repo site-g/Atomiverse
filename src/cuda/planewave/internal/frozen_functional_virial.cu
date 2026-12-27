@@ -422,7 +422,8 @@ struct FrozenFunctionalWorkspace::Impl {
     bool need_force, need_stress;
     double band_tolerance; // final-band solve and certification [Ha]
     std::size_t bytes = 0;
-    bool used = false;
+    enum class Phase { ready, submitted, retrieved };
+    Phase phase = Phase::ready;
     bool resident = false;
     // Cold host sources and all readback destinations outlive release()'s drain.
     std::array<std::vector<double>, 3> G, q;
@@ -720,7 +721,7 @@ struct FrozenFunctionalWorkspace::Impl {
         half = allocate<cufftDoubleComplex>(base->nc());
         d_spectrum = allocate<double>(packed_bands * weights.size());
         // Certificate, statuses, charge, domain and forces share one packet
-        // so finish() reads them back with a single pinned copy.
+        // so retrieve() reads them back with a single pinned copy.
         packet_bytes =
             sizeof(DerivativePacket)
             + (need_force ? force_values.size() * sizeof(double) : 0);
@@ -970,7 +971,7 @@ struct FrozenFunctionalWorkspace::Impl {
         }
     }
     // Spin reference and charge certificates plus the orbital XC domain,
-    // enqueued into the packet; finish() reads them after its one fence.
+    // enqueued into the packet; retrieve() reads them after its one fence.
     void enqueue_spin_certificates(const SpinDensityDeviceView& view) {
         certify_spin_reference<<<(ng0 + block - 1) / block, block, 0, stream>>>(
             rho_ref_spin[0], rho_ref_spin[1], view.rho[0], view.rho[1], ng0,
@@ -1103,24 +1104,19 @@ struct FrozenFunctionalWorkspace::Impl {
             ATV_CUDA_CHECK(cudaGetLastError());
         }
     }
-    FrozenFinishResult finish(DeviceDensity& den, DeviceBandSolver& solver,
-                              const cpu::pw::PWResult& reference,
-                              std::vector<std::array<double, 3>>* force_out,
-                              std::array<double, 6>* stress_out,
-                              cuda::Frame* target) {
-        require(!used, "derivative workspace already consumed");
+    void enqueue(DeviceDensity& den, DeviceBandSolver& solver,
+                 const cpu::pw::PWResult& reference, cuda::Frame* target) {
+        require(phase == Phase::ready, "derivative workspace already consumed");
         const double physical_energy_ev =
             reference.energy * cpu::pw::qe_units::rydberg_to_ev;
         require(std::isfinite(physical_energy_ev)
                     && std::isfinite(reference.energy_ha),
                 "nonfinite physical reference energy");
-        const double conversion = units::convert(
-            1., units::Force::HartreePerBohr, units::Force::eVPerAngstrom);
+        constexpr double conversion = units::kHartreePerBohrInEvPerAngstrom;
         const double volume = frame.box.volume();
         require(std::isfinite(conversion) && std::isfinite(volume)
                     && volume > 0,
                 "invalid publication units/volume");
-        used = true;
         require(solver.stream() == stream && den.stream() == stream,
                 "derivative stream mismatch");
         ATV_CUDA_CHECK(cudaMemcpyAsync(rho_ref, den.device_rho_G(),
@@ -1161,11 +1157,21 @@ struct FrozenFunctionalWorkspace::Impl {
         }
         if (resident)
             solver.launch_fermi();
+        phase = Phase::submitted;
+    }
+
+    FrozenFinishResult retrieve(std::vector<std::array<double, 3>>* force_out,
+                                std::array<double, 6>* stress_out) {
+        require(phase == Phase::submitted, "no pending derivative packet");
+        require((!force_out || need_force) && (!stress_out || need_stress),
+                "requested derivative was not computed");
+        constexpr double conversion = units::kHartreePerBohrInEvPerAngstrom;
         ATV_CUDA_CHECK(
             cudaMemcpyAsync(host_packet, device_packet,
                             force_out ? packet_bytes : sizeof(DerivativePacket),
                             cudaMemcpyDeviceToHost, stream));
         ATV_CUDA_CHECK(cudaStreamSynchronize(stream));
+        phase = Phase::retrieved;
         const auto& host_certificate = host_packet->certificate;
         const auto& host_domain = host_packet->domain;
         require(host_packet->scf.failure != FermiState::unconverged_stress,
@@ -1233,7 +1239,7 @@ struct FrozenFunctionalWorkspace::Impl {
                         packed[3 * atom + axis] * conversion;
             *force_out = std::move(forces_ev);
         }
-        if (stress_out && !target)
+        if (stress_out)
             std::copy_n(host_packet->stress_ev_ang3, 6, stress_out->begin());
         value.computed = true;
         value.published = true;
@@ -1243,8 +1249,8 @@ struct FrozenFunctionalWorkspace::Impl {
                          const std::vector<std::array<double, 3>>& force_ev,
                          const std::array<double, 6>& sigma,
                          cuda::Frame* target) {
-        require(used && unsupported_domain && !value.computed
-                    && !value.published,
+        require(phase == Phase::retrieved && unsupported_domain
+                    && !value.computed && !value.published,
                 "fallback requires finite unsupported uncommitted candidate");
         require(den.stream() == stream, "fallback borrowed stream mismatch");
         const double energy_ev =
@@ -1338,13 +1344,20 @@ FermiState* FrozenFunctionalWorkspace::scf_destination() {
     return &impl_->device_packet->scf;
 }
 FermiState FrozenFunctionalWorkspace::scf_result() const {
+    require(impl_->resident && impl_->phase == Impl::Phase::retrieved,
+            "resident SCF result has not been retrieved");
     return impl_->host_packet->scf;
 }
-FrozenFinishResult FrozenFunctionalWorkspace::finish(
-    DeviceDensity& den, DeviceBandSolver& solver, const cpu::pw::PWResult& r,
-    std::vector<std::array<double, 3>>* f, std::array<double, 6>* w,
-    cuda::Frame* target) {
-    return impl_->finish(den, solver, r, f, w, target);
+void FrozenFunctionalWorkspace::enqueue(DeviceDensity& den,
+                                        DeviceBandSolver& solver,
+                                        const cpu::pw::PWResult& r,
+                                        cuda::Frame* target) {
+    impl_->enqueue(den, solver, r, target);
+}
+FrozenFinishResult
+FrozenFunctionalWorkspace::retrieve(std::vector<std::array<double, 3>>* f,
+                                    std::array<double, 6>* w) {
+    return impl_->retrieve(f, w);
 }
 void FrozenFunctionalWorkspace::commit_fallback(
     DeviceDensity& den, const cpu::pw::PWResult& result,

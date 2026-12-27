@@ -92,11 +92,13 @@ class FrozenFunctionalWorkspace {
     ~FrozenFunctionalWorkspace();
     FermiState* scf_destination();
     FermiState scf_result() const;
-    FrozenFinishResult finish(DeviceDensity&, DeviceBandSolver&,
-                              const cpu::pw::PWResult&,
-                              std::vector<std::array<double, 3>>* host_force,
-                              std::array<double, 6>* host_stress,
-                              cuda::Frame* parent);
+    // Submit qualification and parent publication without reading the packet.
+    // Keep this workspace, solver, density and parent alive through completion.
+    void enqueue(DeviceDensity&, DeviceBandSolver&, const cpu::pw::PWResult&,
+                 cuda::Frame* parent);
+    // Host boundary. Retrieve once before inspecting the SCF result.
+    FrozenFinishResult retrieve(std::vector<std::array<double, 3>>* host_force,
+                                std::array<double, 6>* host_stress);
     // Finite unsupported domains use the inherited numerical epilogues with
     // the same accepted solve. Stage all completed legacy candidates first;
     // this method validates and commits them together, never another SCF.

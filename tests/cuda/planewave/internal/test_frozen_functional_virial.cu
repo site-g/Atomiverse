@@ -69,6 +69,32 @@ struct Resources {
         return p;
     }
 };
+
+TEST(FrozenFunctionalWorkspace, RetrieveRejectsUnsubmittedPacket) {
+    using namespace ATV;
+    cpu::Frame frame(1);
+    frame.box = cpu::Box::cubic(5.43);
+    frame.span(kAtom_atomic_number)[0] = 14;
+    frame.span(kAtom_mass)[0] = 28.0855;
+    frame.span(kAtom_x)[0] = frame.span(kAtom_y)[0] = frame.span(kAtom_z)[0] =
+        0;
+    const std::shared_ptr<const electronic::NormConservingPotential> potential =
+        std::make_shared<cpu::pw::GthPseudopotential>(molrs::Element::Si,
+                                                      "GTH-PBE-q4");
+    cpu::pw::internal::PWSetup problem;
+    cpu::pw::internal::PWWorkspace scratch;
+    cpu::pw::internal::setup_pw_problem(frame, std::span{&potential, 1}, 6., 1,
+                                        problem, scratch);
+    Resources resources;
+    d::FrozenFunctionalWorkspace workspace(
+        frame, problem.ions, problem.gv0, problem.mesh, 2,
+        cpu::xc::XCType::LSDA, electronic::Smearing::none, 0., std::nullopt,
+        resources.stream, true, false, 1e-10);
+    ASSERT_NE(workspace.scf_destination(), nullptr);
+    EXPECT_THROW(workspace.retrieve(nullptr, nullptr), std::runtime_error);
+    EXPECT_THROW(workspace.scf_result(), std::runtime_error);
+}
+
 d::FrozenSpinDomainStatus classify(Input input, bool invalid_shape = false) {
     d::FrozenSpinDomainStatus result{{-7., -8.}, -9., 99u, 77u};
     Resources resources;
