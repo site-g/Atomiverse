@@ -1,0 +1,91 @@
+"""Replay ionic AM1 against native OpenMOPAC and STO-6G SQM pins."""
+
+import json
+from pathlib import Path
+import sys
+
+import atomiverse as av
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from python_nddo_checks import Z, check_pin, columns, frame_for, near
+
+TOOLS = Path(__file__).resolve().parents[3] / "tools"
+# Molecular charge, alpha and beta valence occupations.
+IONS = {
+    "ammonium": (1, 4, 4),
+    "formate": (-1, 9, 9),
+    "tetramethylammonium": (1, 16, 16),
+    "water": (1, 4, 3),
+    "carbon-dioxide": (-1, 9, 8),
+}
+
+
+def replay(name, pin, sqm):
+    q, alpha, beta = IONS[name]
+    core = np.array([1 if e == "H" else Z[e] - 2 for e in pin["elements"]])
+    assert sum(core) - q == alpha + beta
+    if alpha != beta:
+        assert (pin["alpha"], pin["beta"]) == (alpha, beta)
+    options = dict(
+        charge=q,
+        multiplicity=alpha - beta + 1,
+        device="cpu",
+        density_tol=1e-10,
+        energy_tol=1e-12,
+        sqm=sqm is not None,
+    )
+    frame = frame_for(pin)
+    method = av.AM1(max_iter=1, **options)
+    with np.testing.assert_raises_regex(RuntimeError, "did not converge"):
+        method.forces(frame)
+    assert not method.has_density()
+    method.max_iter = 1000
+    for step in ("retry", "cold forces", "cold run", "warm run", "warm forces"):
+        if step.startswith("cold"):
+            method = av.AM1(max_iter=1000, **options)
+            frame = frame_for(pin)
+        if step.endswith("run"):
+            method.run(frame)
+            forces = None
+        else:
+            forces = method.forces(frame)
+            near(columns(frame, ("fx", "fy", "fz")), forces, 1e-12)
+        result = method.last_result()
+        assert method.has_density() and result.converged
+        charges = np.array(result.mulliken_charges)
+        near(charges.sum(), q, 1e-10)
+        near((core - charges).sum(), alpha + beta, 1e-10)
+        if sqm is None:
+            check_pin(method, frame, pin, force=forces is not None)
+            if alpha != beta:
+                near(core - charges, pin["populations_e"], 1e-7)
+        else:
+            near(frame.meta["energy"], sqm["energy"], 1e-6)
+            near(result.total_energy_ev, sqm["energy"], 1e-6)
+            near(charges, sqm["charges"], 1e-3)
+            near(frame["atoms"]["charge"], charges, 1e-12)
+            if forces is not None:
+                near(forces, sqm["forces"], 1e-5)
+    displaced = frame_for(pin)
+    displaced["atoms"]["x"][0] += 0.01
+    warm = method.forces(displaced)
+    cold = av.AM1(max_iter=1000, **options).forces(displaced)
+    near(warm, cold, 1e-5)
+    print(
+        json.dumps(
+            dict(case=name, sqm=sqm is not None, charge=q, alpha=alpha, beta=beta)
+        )
+    )
+
+
+if __name__ == "__main__":
+    native = json.loads(
+        (TOOLS / "tb_oracle/inputs/mopac/charge-23.2.5/pins.json").read_text()
+    )
+    lines = (TOOLS / "sqm_oracle/outputs/am1-charge-sqm.jsonl").read_text().splitlines()
+    amber = {row["case"]: row for row in map(json.loads, lines)}
+    for name, (_, alpha, beta) in IONS.items():
+        replay(name, native[name], None)
+        if alpha == beta:
+            replay(name, native[name], amber[name])
