@@ -729,10 +729,10 @@ with the spin-resolved exchange weight above.
 
 The CUDA triplet constructor check applies to RM1 and to AM1 outside
 FP64. In FP64, neutral standalone AM1 must accept multiplicity 3 for
-the pinned CH₂ triplet. The constructor rejects charged triplets.
+the pinned CH₂ triplet. Charged triplets also require compatible occupations.
 Only the Frame supplies the electron count, so the replay checks that
 `run` rejects triplet H (too few electrons) and triplet CH₃ (odd electron
-count). It also checks that mounting the valid CH₂ triplet in
+count) and triplet CH₂⁺ (odd electron count). It also checks that mounting the valid CH₂ triplet in
 `Evaluate` fails because unrestricted AM1 requires a standalone solve.
 
 The unrestricted replay is independent of the closed-shell cases in
@@ -896,6 +896,7 @@ Run from the repository root with the Python extension installed.
 ```sh
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 python -B regressions/semiempirical/am1/python_charge.py
+python -B regressions/semiempirical/am1/python_charge.py --device cuda
 python -B tools/sqm_oracle/pin_am1_charge.py --sqm "$AMBERHOME/bin/sqm" \
     --inputs tools/sqm_oracle/inputs/am1-charge --output "$TMPDIR/am1-charge-sqm.jsonl"
 archive="$TMPDIR/am1-charge-mopac"
@@ -933,3 +934,12 @@ charges and unrestricted populations within 1e-7 e. SQM prints charges
 to three decimals, checked within 1e-3 e. Only unrounded method charges
 enter the 1e-10 e total charge and inferred electron-count checks.
 A separate displacement tests density reuse against a fresh force call.
+
+The CUDA replay uses native Slater overlaps on both backends and checks the
+same OpenMOPAC pins. For each retry, fresh and warm call it compares total
+energy and each requested force component to CPU at 1e-9 relative (exact
+zeros), and Mulliken charges within 1e-8 e. Both use density tolerance
+1e-13 and energy tolerance 1e-12 eV. The AM1 workspace subtracts the
+molecular charge from the valence count and distributes the initial charge
+shift uniformly over the AO diagonal on device. The occupied subspaces
+then determine the density and analytic forces exactly as for neutral AM1.

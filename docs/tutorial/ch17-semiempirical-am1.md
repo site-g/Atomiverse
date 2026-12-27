@@ -161,11 +161,12 @@ print(cation.forces(ion))  # eV/Å
 Construct a new method to change charge or multiplicity. Both spins and the total
 density must meet the requested tolerance or 1e-13, whichever is tighter.
 If the SCF runs out of iterations, raise `method.max_iter` and retry.
-A failed trial never supplies a new warm start. Use `device="cuda"` for
-neutral isolated CHNO radicals in FP64 with at most 32 valence orbitals.
-Keep open shells on the standalone AM1 entry points.
+A failed trial never supplies a new warm start. To run the same example on CUDA,
+change the constructor to `av.AM1(charge=1, multiplicity=2, device="cuda")`.
+CUDA supports isolated CHNO ions and open shells in FP64 with at most 32
+valence orbitals through standalone `run` and `forces`.
 
-CPU AM1 also accepts charged molecules. RM1's
+RM1's
 shipped table covers H/C/N/O/P/S; a parameter row is not evidence that every
 chemical environment has been externally validated. The independent complete
 force fixtures currently cover CHNO. A wrapping box can be used to unwrap one
@@ -178,8 +179,8 @@ closed-shell CHNO isolated molecules in FP64**. `run(frame)` writes energy and c
 preserving existing forces. `run(const frame)` updates only the method result.
 `forces(frame)` overwrites energy, charges and forces. An explicit
 `last_result()` after a nested solve can download charges and requested forces.
-Stress, non-CHNO species, nonzero charge and periodic cells are
-rejected. CUDA Evaluate mounts the method directly and accumulates requested
+Both reject stress, non-CHNO species and periodic cells. Mounted CUDA
+methods require neutral singlets. CUDA Evaluate mounts the method directly and accumulates requested
 energy/force contributions; its results and failure/retry behavior are checked
 against standalone calls. Both CUDA methods pass initial-force preparation,
 2+2 versus four-step MD continuation and CPU/CUDA four-step agreement at

@@ -116,8 +116,8 @@ def main():
         # Only standalone AM1 admits the neutral CH2 triplet replayed below.
         with np.testing.assert_raises_regex(ValueError, "neutral closed-shell"):
             av.RM1(multiplicity=3, device="cuda")
-        with np.testing.assert_raises_regex(ValueError, "zero charge"):
-            av.AM1(charge=1, multiplicity=3, device="cuda")
+        with np.testing.assert_raises_regex(ValueError, "electron parity"):
+            av.AM1(charge=1, multiplicity=3, device="cuda").run(frame_for(pins["ch2"]))
         with np.testing.assert_raises_regex(ValueError, "requires more electrons"):
             triplet.run(frame_for(dict(elements=["H"], coordinates_angstrom=[[0, 0, 0]])))
         with np.testing.assert_raises_regex(ValueError, "electron parity"):

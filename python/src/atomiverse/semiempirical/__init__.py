@@ -83,8 +83,8 @@ def AM1(charge: int = 0, multiplicity: int = 1, max_iter: int = 200,
     electrons, so H₂⁺ uses charge=1 and multiplicity=2.
     Use multiplicity=2 for a doublet or 3 for a triplet. Standalone run
     and forces solve separate spin densities above multiplicity 1, with
-    density_tol capped at 1e-13. CUDA requires neutral, isolated CHNO in
-    FP64 and limits open shells to 32 orbitals. Forces use eV/Å in
+    density_tol capped at 1e-13. CUDA requires isolated CHNO in FP64.
+    Ions and open shells require standalone calls and at most 32 orbitals. Forces use eV/Å in
     electronic units. Reusing the method retains converged densities.
 
     Set sqm=True for SQM STO-6G overlaps and legacy constants in local

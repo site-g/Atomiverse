@@ -1,5 +1,6 @@
 """Replay ionic AM1 against native OpenMOPAC and STO-6G SQM pins."""
 
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -21,7 +22,10 @@ IONS = {
 }
 
 
-def replay(name, pin, sqm):
+def replay(name, pin, sqm, device="cpu"):
+    samples = {}
+    if device == "cuda":
+        reference = replay(name, pin, None)
     q, alpha, beta = IONS[name]
     core = np.array([1 if e == "H" else Z[e] - 2 for e in pin["elements"]])
     assert sum(core) - q == alpha + beta
@@ -30,8 +34,8 @@ def replay(name, pin, sqm):
     options = dict(
         charge=q,
         multiplicity=alpha - beta + 1,
-        device="cpu",
-        density_tol=1e-10,
+        device=device,
+        density_tol=1e-13 if sqm is None else 1e-10,
         energy_tol=1e-12,
         sqm=sqm is not None,
     )
@@ -56,6 +60,13 @@ def replay(name, pin, sqm):
         charges = np.array(result.mulliken_charges)
         near(charges.sum(), q, 1e-10)
         near((core - charges).sum(), alpha + beta, 1e-10)
+        samples[step] = (result.total_energy_ev, charges, forces)
+        if device == "cuda":
+            energy, ref_charges, ref_forces = reference[step]
+            np.testing.assert_allclose(result.total_energy_ev, energy, rtol=1e-9, atol=0)
+            near(charges, ref_charges, 1e-8)
+            if forces is not None:
+                np.testing.assert_allclose(forces, ref_forces, rtol=1e-9, atol=0)
         if sqm is None:
             check_pin(method, frame, pin, force=forces is not None)
             if alpha != beta:
@@ -74,18 +85,22 @@ def replay(name, pin, sqm):
     near(warm, cold, 1e-5)
     print(
         json.dumps(
-            dict(case=name, sqm=sqm is not None, charge=q, alpha=alpha, beta=beta)
+            dict(case=name, device=device, sqm=sqm is not None, charge=q, alpha=alpha, beta=beta)
         )
     )
+    return samples
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    args = parser.parse_args()
     native = json.loads(
         (TOOLS / "tb_oracle/inputs/mopac/charge-23.2.5/pins.json").read_text()
     )
     lines = (TOOLS / "sqm_oracle/outputs/am1-charge-sqm.jsonl").read_text().splitlines()
     amber = {row["case"]: row for row in map(json.loads, lines)}
     for name, (_, alpha, beta) in IONS.items():
-        replay(name, native[name], None)
-        if alpha == beta:
+        replay(name, native[name], None, args.device)
+        if args.device == "cpu" and alpha == beta:
             replay(name, native[name], amber[name])
