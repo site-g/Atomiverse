@@ -290,3 +290,22 @@ Keep each job's extension copy private for the lifetime of its Python processes.
 | hremd-exchange-energy · `sampling.hremd` | Run `regressions/path/replica-exchange/check_hremd.py`. After `HRemd.run`, check receiving energies, tags and rejection rollback. | CPU Python, analytic harmonic exchange probability and 615 acceptances in 1,000 trials in `verify-7df1f69c9.jsonl`. |
 | pbe0-proof · [molecular KS IDs](#molecular-ks-campaign) | Select PBE0 in the RKS and UKS adapters in `benchmarks/scf/dft.py`. Check cold and warm energies and forces with the attested extension. | CPU Python, 14 energies and 57 force components against PySCF in `v9707-attested.jsonl` and `v9707-results.jsonl`. |
 | hf-rohf-proof · `hf.rohf.energy`, `hf.rohf.gradient` | Follow `merge-d57e9c4cc/commands.jsonl` for the four `benchmarks/scf/bench_rohf.py` rows. Check Frame writeback for energy and forces. | CPU Python, PySCF in `merge-d57e9c4cc/attested.jsonl` and `merge-d57e9c4cc/public.jsonl`. The 50-atom timing used STO-3G. The larger basis did not converge on that input. |
+
+## Round 16 replays
+
+Use the [backend lookup](#backend-lookup) for CPU and CUDA state. For rows
+without a catalogue ID, follow the named chapter row at the product revision.
+Run from the product root with the [staged package](#cpu-python-replays).
+Append the product root to PYTHONPATH for repository imports. Set `T` to the
+job's scratch directory and `pkg` to its private copy of `python/`.
+Evidence paths below start at the [slug directory](#landed-on-dev), outside
+`final/`. Each Python replay here exercised CPU. Native CUDA evidence has
+a separate entry where available.
+
+| Slug and catalogue ID or chapter row | Public entry point and replay | Reference and backend evidence |
+| --- | --- | --- |
+| nvt-rollback-proof · `mc-nvt` | Run `python -B regressions/mc/metropolis/nvt_transaction/nvt_python.py`. Check the rejected rebuild after the boundary crossing and compare split and continuous `MC.run` calls. The bulk client is `replay.py` in the same directory. | LAMMPS 20250722, CPU rollback and counters in `verify-83fc9d944.jsonl`. The catalogue's CUDA scope concerns native sampling. |
+| xtb-bomd · `xtb-bomd` | Run `python -B regressions/semiempirical/ipea-xtb/bomd.py` with separate stdout and stderr. Use `IPEA` with forces enabled and `VelocityVerlet`. Only pin generation takes `--pin --parameters FILE`. | CPU, 50 xtb 6.8.0 trajectory records in `recheck.jsonl`. SCC residual criteria differ, so the raw times do not establish a speed comparison. |
+| lowdin-ground-python · [Löwdin charge and spin](../../../../docs/roadmap/multiscale.md) | Run `python -B -m pytest -q "$pkg/tests/test_scf.py::TestLowdin"` with HF enabled. Call `lowdin_charge(frame)` and `lowdin_spin(frame)` after RHF or UHF convergence. | CPU PySCF comparisons and ECP checks in `verify5879.jsonl`. See [standalone CUDA HF](../../../../docs/roadmap/observables.md) for the separate native path. |
+| pw-d2-python · [pw-periodic-d2](../../../../docs/roadmap/dft.md) | Run `python -B regressions/pw/d2-dispersion/python.py "$T/d2.jsonl"` with PW enabled. The required argument is an output file. Use `PW(dispersion=model)` with `D2`. Self images change energy and stress only. | CPU, nine QE 7.6 decks and seven correction comparisons in `head.jsonl` using `verifyhead.txt`. See the chapter's PW D2 row for native CUDA. |
+| sw-python · `forcefield.sw` | Run `python -B regressions/forcefield/sw/sw.py`. Use `StillingerWeber(name, threebody=...)` with metal-unit Evaluate. Repeat on reordered rows and compare by tag. | CPU Python, 22 LAMMPS 20250722 pins in `verify-58c3a984b.jsonl`. The same record covers native CUDA checks in three precisions. Full SW timing does not qualify pair-only SW. |
