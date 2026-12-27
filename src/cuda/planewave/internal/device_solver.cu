@@ -1426,7 +1426,7 @@ void DeviceBandSolver::fill_fermi(const double* spectrum, double* occupations,
     const bool valid =
         fixed
             ? (channels == 1 ? electrons == 2LL * bands
-                             : alpha > 0 && alpha <= bands && electrons > alpha
+                             : alpha > 0 && alpha <= bands && electrons >= alpha
                                    && electrons - alpha <= bands)
             : (filling == electronic::Smearing::fermi_dirac
                || filling == electronic::Smearing::gaussian

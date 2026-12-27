@@ -402,3 +402,11 @@ For Gaussian broadening set `solver.smearing = "gaussian"` and
 The ordinary CUDA plan solves for a shared chemical potential on the
 device, including for collinear spin and multiple k points. The reported
 energy includes the signed smearing contribution in `result.e_entropy`.
+
+For a fixed triplet with two electrons, set `solver.spin_polarized = True`,
+`solver.multiplicity = 3` and `solver.smearing = "none"` before calling
+`solver.forces(frame)`. The minority channel has no occupied bands.
+With smearing, multiplicity sets the initial spin density. Both channels
+then share one chemical potential. In LSDA, first-order Methfessel–Paxton
+filling can give a small negative minority population. The solver keeps
+its sign when computing the density and stress.

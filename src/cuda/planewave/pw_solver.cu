@@ -66,17 +66,17 @@ bool frozen_functional_admitted(bool spin, electronic::Smearing filling,
                                 const cpu::pw::internal::PWSetup& p,
                                 int multiplicity, int mp_order) noexcept {
     const long long mag = static_cast<long long>(multiplicity) - 1;
-    const bool nonempty_fixed_spin =
-        spin && filling == electronic::Smearing::none && mag >= 0
-        && mag < p.ions.n_elec && (p.ions.n_elec + mag) % 2 == 0;
+    const bool valid_fixed_spin = spin && filling == electronic::Smearing::none
+                                  && mag >= 0 && mag <= p.ions.n_elec
+                                  && (p.ions.n_elec + mag) % 2 == 0;
     const bool monotone = filling == electronic::Smearing::fermi_dirac
                           || filling == electronic::Smearing::gaussian;
     const bool empty_seed = spin && mag >= p.ions.n_elec;
     const bool mp1 =
-        filling == electronic::Smearing::methfessel_paxton && !empty_seed
+        filling == electronic::Smearing::methfessel_paxton
         && cpu::pw::internal::qualifies_mp_tensor(type, mp_order, empty_seed);
     return ((!spin && filling == electronic::Smearing::none) || monotone
-            || nonempty_fixed_spin || mp1)
+            || valid_fixed_spin || mp1)
            && (type == cpu::xc::XCType::LSDA
                || cpu::xc::has_pbe_correlation(type))
            && p.mesh.kg.kpoints.size() == p.mesh.gv_k.size()

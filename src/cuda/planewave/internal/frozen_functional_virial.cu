@@ -207,7 +207,9 @@ __global__ void spin_domain_kernel(FrozenSpinDomainInput input,
     minimum[0][threadIdx.x] = lo[0];
     minimum[1][threadIdx.x] = lo[1];
     polarization[threadIdx.x] = zmax;
-    violations[threadIdx.x] = input.signed_mp1 && !input.gga ? 0 : flags;
+    // LSDA uses signed_lsda_point for both SCF and virial, including
+    // the zero minority limit. Only GGA requires an interior test.
+    violations[threadIdx.x] = input.gga ? flags : 0;
     finite[threadIdx.x] = valid;
     __syncthreads();
     for (int step = 128; step; step /= 2) {
@@ -813,7 +815,7 @@ struct FrozenFunctionalWorkspace::Impl {
             const bool filling_valid =
                 fixed_spin
                     ? (filling == electronic::Smearing::none
-                       && fixed_spin->alpha > 0 && fixed_spin->beta > 0
+                       && fixed_spin->alpha > 0 && fixed_spin->beta >= 0
                        && fixed_spin->alpha <= bands
                        && fixed_spin->beta <= bands
                        && static_cast<long long>(fixed_spin->alpha)

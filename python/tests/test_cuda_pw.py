@@ -52,3 +52,36 @@ def test_cuda_pw_run_and_derivatives():
         assert forces.shape == (2, 3) and stress.shape == (6,)
         values.append(np.r_[result.energy, forces.ravel(), stress])
     np.testing.assert_allclose(values[1], values[0], rtol=1e-9, atol=0)
+
+
+def test_cuda_pw_fixed_triplet():
+    from atomiverse.pw import CudaPW, GthPseudopotential, PW
+
+    # Fixed triplet in regressions/pw/empty-spin/pins/lsda-gamma.
+    frame = molpy.Frame()
+    frame.meta["units_style"] = "electronic"
+    frame.box = molpy.Box(molpy.core.Cell.matrix(
+        [[4.21, 0., 0.], [.3, 4., 0.], [.2, .1, 3.8]]
+    ))
+    atoms = molpy.Block()
+    for axis, pair in zip("xyz", ((1.2, 2.8), (1.1, 1.9), (1., 1.6))):
+        atoms.insert(axis, np.array(pair))
+    atoms.insert("atomic_number", np.ones(2, dtype=np.uint32))
+    atoms.insert("mass", np.full(2, 1.008))
+    frame["atoms"] = atoms
+    potential = GthPseudopotential(1, "GTH-PBE-q1")
+    values = []
+    for method in (PW, CudaPW):
+        solver = method(potentials=[potential], ecut_ry=6., k_mesh=1, xc="LSDA")
+        solver.spin_polarized = True
+        solver.multiplicity = 3
+        solver.fft_grid = (72, 72, 72)
+        solver.mix_beta = .35
+        solver.max_iter = 250
+        solver.tol = 1e-9
+        forces = solver.forces(frame)
+        stress = solver.stress(frame)
+        result = solver.last_result
+        assert result.converged and result.magnetization == 2.
+        values.append(np.r_[result.energy, forces.ravel(), stress])
+    np.testing.assert_allclose(values[1], values[0], rtol=1e-9, atol=0)

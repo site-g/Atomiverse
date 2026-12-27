@@ -210,6 +210,18 @@ TEST(FrozenFunctionalVirial,
     EXPECT_EQ(classify(input).finite, 0u);
 }
 
+TEST(FrozenFunctionalVirial, ClassifyFrozenSpinDomainAcceptsEmptyLsdaMinority) {
+    Input input;
+    input.gga = false;
+    input.rho[1].assign(nr, 0.);
+    const auto status = classify(input);
+    EXPECT_EQ(status.finite, 1u);
+    EXPECT_EQ(status.violations, 0u);
+    EXPECT_EQ(status.max_abs_zeta, 1.);
+    input.rho[1].front() = std::numeric_limits<double>::infinity();
+    EXPECT_EQ(classify(input).finite, 0u);
+}
+
 TEST(FrozenFunctionalVirial, ClassifyFrozenSpinDomainFlagsDensityBelowCutoff) {
     Input cutoff;
     cutoff.rho[0].back() = 4e-13;

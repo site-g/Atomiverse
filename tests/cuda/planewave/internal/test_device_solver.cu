@@ -63,24 +63,26 @@ TEST(DeviceBandSolver, FillFermiWeightsUnequalFixedPrefixesOnce) {
                                    cudaMemcpyHostToDevice, gpu.stream));
     ATV_CUDA_CHECK(cudaMemcpyAsync(weights, wk, sizeof(wk),
                                    cudaMemcpyHostToDevice, gpu.stream));
-    dev::DeviceBandSolver::fill_fermi(spectrum, occupations, state, 2, 2, 3, 0,
-                                      gpu.stream, electronic::Smearing::none, 2,
-                                      weights, 2);
-    dev::FermiState result{};
-    double values[8];
-    ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
-                                   cudaMemcpyDeviceToHost, gpu.stream));
-    ATV_CUDA_CHECK(cudaMemcpyAsync(values, occupations, sizeof(values),
-                                   cudaMemcpyDeviceToHost, gpu.stream));
-    ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
-    EXPECT_EQ(result.failure, 0);
-    EXPECT_EQ(result.charge, 3);
-    EXPECT_EQ(result.magnetization, 1);
-    EXPECT_EQ(result.band, 12.5);
-    EXPECT_EQ(result.mu, 0);
-    EXPECT_EQ(result.entropy_energy, 0);
-    for (int i = 0; i < 8; ++i)
-        EXPECT_EQ(values[i], i % 4 == 3 ? 0. : wk[i / 4]);
+    for (int electrons : {3, 2}) {
+        dev::DeviceBandSolver::fill_fermi(
+            spectrum, occupations, state, 2, 2, electrons, 0, gpu.stream,
+            electronic::Smearing::none, 2, weights, 2);
+        dev::FermiState result{};
+        double values[8];
+        ATV_CUDA_CHECK(cudaMemcpyAsync(&result, state, sizeof(result),
+                                       cudaMemcpyDeviceToHost, gpu.stream));
+        ATV_CUDA_CHECK(cudaMemcpyAsync(values, occupations, sizeof(values),
+                                       cudaMemcpyDeviceToHost, gpu.stream));
+        ATV_CUDA_CHECK(cudaStreamSynchronize(gpu.stream));
+        EXPECT_EQ(result.failure, 0);
+        EXPECT_EQ(result.charge, electrons);
+        EXPECT_EQ(result.magnetization, 4 - electrons);
+        EXPECT_EQ(result.band, electrons == 3 ? 12.5 : 9.);
+        EXPECT_EQ(result.mu, 0);
+        EXPECT_EQ(result.entropy_energy, 0);
+        for (int i = 0; i < 8; ++i)
+            EXPECT_EQ(values[i], i % 4 < electrons ? wk[i / 4] : 0.);
+    }
 }
 
 TEST(DeviceBandSolver, FillFermiRejectsInvalidFixedPopulations) {
