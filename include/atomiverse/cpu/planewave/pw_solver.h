@@ -50,6 +50,8 @@ namespace pw {
 namespace internal {
 struct StressProbe;
 struct FinalBandState;
+struct StrainSample;
+struct FinalBandBlock;
 struct PWSetup;
 struct PWWorkspace;
 struct FinalStateCache;
@@ -294,6 +296,10 @@ class PW : public cpu::Driver<ATV::pw::Phase> {
     const PWResult& last_result() const { return result_; }
 
   private:
+    friend struct cpu::pw::internal::StrainSample;
+    // Optional final retrieval for the independent full-SCF strain control.
+    std::vector<cpu::pw::internal::FinalBandBlock>* strain_bands_ = nullptr;
+
     friend class internal::Derivatives;
     friend struct internal::StressProbe;
     void evaluate_(const Frame& frame,

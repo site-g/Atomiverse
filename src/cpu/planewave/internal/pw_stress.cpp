@@ -468,7 +468,8 @@ std::array<double, 6> pw_stress_fd_impl(const cpu::Frame& frame,
 
 std::array<double, 6> pw_stress_fd_impl(
     const cpu::Frame& frame, double h,
-    const std::function<double(const cpu::Frame&, int, double)>& energy_ry) {
+    const std::function<long double(const cpu::Frame&, int, double)>&
+        energy_ry) {
     if (frame.nlocal() <= 0)
         throw std::invalid_argument("pw_stress_fd: frame has no atoms");
     if (frame.box.volume() <= 0)
@@ -496,8 +497,8 @@ std::array<double, 6> pw_stress_fd_impl(
         cpu::Frame fm = frame;
         apply_strain(fp, ep);
         apply_strain(fm, em);
-        const double ep_ry = energy_ry(fp, v, h);
-        const double em_ry = energy_ry(fm, v, -h);
+        const auto ep_ry = energy_ry(fp, v, h);
+        const auto em_ry = energy_ry(fm, v, -h);
         const double dE_dev = (ep_ry - em_ry) * ry_to_ev / (2.0 * h);
         // Mechanical / CP2K: σ = −(1/Ω) ∂E/∂ε (matches GPW cell relax).
         // Symmetric shear varies ε_ab and ε_ba together: its energy

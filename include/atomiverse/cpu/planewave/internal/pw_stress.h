@@ -69,7 +69,8 @@ std::array<double, 6> pw_stress_fd_impl(const cpu::Frame& frame,
 /// @return Mechanical stress [eV/Å³] in Voigt order.
 std::array<double, 6> pw_stress_fd_impl(
     const cpu::Frame& frame, double h,
-    const std::function<double(const cpu::Frame&, int, double)>& energy_ry);
+    const std::function<long double(const cpu::Frame&, int, double)>&
+        energy_ry);
 
 } // namespace internal
 } // namespace pw

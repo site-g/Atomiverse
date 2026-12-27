@@ -52,6 +52,8 @@
 #include <vector>
 
 namespace ATV::cpu::pw::internal {
+struct StrainSample;
+struct FinalBandBlock;
 struct PWSetup;
 struct PWWorkspace;
 } // namespace ATV::cpu::pw::internal
@@ -230,6 +232,10 @@ class PW : public cuda::Driver<ATV::pw::Phase>, public cuda::DriverNode {
     void validate_components() const override {}
 
   private:
+    friend struct cpu::pw::internal::StrainSample;
+    // Optional final retrieval for the independent full-SCF strain control.
+    std::vector<cpu::pw::internal::FinalBandBlock>* strain_bands_ = nullptr;
+
     void validate_members() const;
     void release_backend_();
     void drive_stages_(cuda::Context& ctx, cuda::Frame& frame, int budget);

@@ -215,6 +215,8 @@ class DeviceBandSolver {
     /// @brief Seal the resident graph after recording all derivative consumers.
     void launch_fermi();
     FermiState retrieve_fermi();
+    /// Spin-major eigenvalues [Ha] of the resident SCF, valid after retrieval.
+    const double* cached_levels() const { return d_levels_; }
 
     /// @brief rho_accum += weight·occ·|ψ_b(r)|²/Ω over the first `n_occ`
     /// bands of the most recent solve(). Restricted closed-shell default is

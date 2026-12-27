@@ -11,6 +11,7 @@
 #include "atomiverse/cpu/planewave/internal/pw_setup.h"
 #include "atomiverse/cpu/planewave/internal/pw_stress.h"
 #include "atomiverse/cpu/planewave/qe_units.h"
+#include "strain_sample.h"
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -173,19 +174,27 @@ void measure(const std::string& id, const std::string& mode, int rank) {
         stress = cpu::pw::internal::pw_stress_fd_impl(
             frame, strain,
             [&](const cpu::Frame& sample, int lane, double step) {
+                cpu::pw::internal::StrainSample orbitals;
 #ifdef COMPARE_CUDA
-                const auto& result = method.run(sample);
+                auto& solver = method;
 #else
                 auto solver = cpu::pw::internal::copy_pw_params(method);
                 solver.build(sample);
-                const auto& result = solver.run(sample);
 #endif
+                const auto result = orbitals.solve(solver, sample);
                 if (!result.converged || !std::isfinite(result.energy)
                     || result.n_kpts != mesh * mesh * mesh
                     || !(std::abs(result.n_elec_occ - (spin ? 3 : 8)) < 1e-8))
                     throw std::runtime_error("invalid strained SCF");
                 energies[2 * lane + (step < 0)] = result.energy;
-                return result.energy;
+                const auto contracted =
+                    orbitals.energy_ry(solver, sample, result);
+                std::cout << std::setprecision(21) << "CONTRACTED_RY "
+                          << contracted << '\n';
+                if (!(std::abs(contracted - result.energy)
+                      <= 1e-9 * std::abs(result.energy)))
+                    throw std::runtime_error("strain free energy mismatch");
+                return contracted;
             });
         std::cout << std::setprecision(17) << "STRAIN_RY";
         for (double energy : energies)
