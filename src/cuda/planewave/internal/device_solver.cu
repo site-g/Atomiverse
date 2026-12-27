@@ -27,6 +27,7 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -44,6 +45,15 @@ static_assert(std::is_same<AccReal, double>::value,
 namespace {
 
 constexpr int kBlock = 256;
+
+// A single scatter covers all k spheres, including ragged panels.
+__global__ void scatter_kinetic_seeds(cufftDoubleComplex* columns,
+                                      const std::size_t* offsets,
+                                      std::size_t count) {
+    const std::size_t j = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (j < count)
+        columns[offsets[j]].x = 1.;
+}
 
 inline void check_cufft(cufftResult r, const char* what) {
     if (r != CUFFT_SUCCESS)
@@ -1039,6 +1049,10 @@ void DeviceBandSolver::build_kpoints(
     std::vector<double> h_tg, h_qx, h_qy, h_qz, h_cd, h_cp, h_fg;
     std::vector<std::complex<AccReal>> h_sub0;
 
+    std::vector<int> kinetic_rows, kinetic_points;
+    std::vector<std::size_t> unit_offsets;
+    std::size_t kinetic_size = 0;
+
     int max_ng = 0, max_ncol = 0;
 
     for (int ik = 0; ik < n_k; ++ik) {
@@ -1097,15 +1111,28 @@ void DeviceBandSolver::build_kpoints(
         max_ncol = std::max(max_ncol, k_ncol_[ik]);
 
         // ── Initial Davidson subspace ──
-        // A pure function of T_G / atom_wfc / gvec / atom_pos_bohr, i.e. of
-        // the geometry: identical in every SCF iteration, so it is built and
-        // uploaded once here instead of once per k per iteration.
+        // Preserve the CPU ordering at degenerate kinetic cutoffs. Pack
+        // atomic and warm-start panels first, then expand unit columns
+        // directly in the device tail without staging dense zeros.
         std::vector<std::complex<AccReal>> sub_host;
         k_nsub_[ik] = cpu::pw::internal::init_subspace(
-            gv, point.orbitals, positions, trial, n_bands_, sub_host);
-        k_soff_[ik] = h_sub0.size();
-        h_sub0.insert(h_sub0.end(), sub_host.begin(), sub_host.end());
+            gv, point.orbitals, positions, trial, n_bands_, sub_host, nullptr,
+            {}, nullptr, &kinetic_rows);
+        if (kinetic_rows.empty()) {
+            k_soff_[ik] = h_sub0.size();
+            h_sub0.insert(h_sub0.end(), sub_host.begin(), sub_host.end());
+        } else {
+            kinetic_points.push_back(ik);
+            k_soff_[ik] = kinetic_size;
+            for (int row : kinetic_rows) {
+                unit_offsets.push_back(kinetic_size + row);
+                kinetic_size += ng;
+            }
+        }
     }
+    for (int ik : kinetic_points)
+        k_soff_[ik] += h_sub0.size();
+    const auto seed_size = h_sub0.size() + kinetic_size;
 
     // Cache immutable, rotated KB columns for small meshes. Limit extra
     // storage to kBetaCacheBytes so a dense mesh retains the single-sphere
@@ -1134,7 +1161,8 @@ void DeviceBandSolver::build_kpoints(
         + (h_cl.size() + h_cm.size() + h_co.size() + h_cn.size() + h_cia.size())
               * sizeof(int)
         + (h_cd.size() + h_cp.size() + h_fg.size()) * sizeof(double)
-        + h_sub0.size() * sizeof(cufftDoubleComplex)
+        + seed_size * sizeof(cufftDoubleComplex)
+        + unit_offsets.size() * sizeof(std::size_t)
         + beta_count * sizeof(cufftDoubleComplex);
     std::size_t free_b = 0, total_b = 0;
     ATV_CUDA_CHECK(cudaMemGetInfo(&free_b, &total_b));
@@ -1179,17 +1207,34 @@ void DeviceBandSolver::build_kpoints(
     upload_d(h_cp, d_cp_all_);
     upload_d(h_fg, d_fg_all_);
 
+    if (seed_size)
+        d_sub0_all_ = device_alloc<cufftDoubleComplex>(seed_size);
     if (!h_sub0.empty()) {
         // std::complex<double> and cufftDoubleComplex are both two adjacent
         // doubles; the CPU path already relies on this layout equivalence.
         static_assert(sizeof(std::complex<AccReal>)
                           == sizeof(cufftDoubleComplex),
                       "initial subspace upload assumes layout equivalence");
-        d_sub0_all_ = device_alloc<cufftDoubleComplex>(h_sub0.size());
         ATV_CUDA_CHECK(
             cudaMemcpyAsync(d_sub0_all_, h_sub0.data(),
                             h_sub0.size() * sizeof(cufftDoubleComplex),
                             cudaMemcpyHostToDevice, stream_));
+    }
+    std::unique_ptr<std::size_t, decltype(&cudaFree)> offsets(nullptr,
+                                                              cudaFree);
+    if (kinetic_size) {
+        auto* columns = d_sub0_all_ + h_sub0.size();
+        offsets.reset(device_alloc<std::size_t>(unit_offsets.size()));
+        ATV_CUDA_CHECK(
+            cudaMemcpyAsync(offsets.get(), unit_offsets.data(),
+                            unit_offsets.size() * sizeof(std::size_t),
+                            cudaMemcpyHostToDevice, stream_));
+        ATV_CUDA_CHECK(cudaMemsetAsync(
+            columns, 0, kinetic_size * sizeof(*columns), stream_));
+        scatter_kinetic_seeds<<<(unit_offsets.size() + kBlock - 1) / kBlock,
+                                kBlock, 0, stream_>>>(columns, offsets.get(),
+                                                      unit_offsets.size());
+        ATV_CUDA_CHECK(cudaGetLastError());
     }
     // Host vectors go out of scope after this call — fence before return.
     ATV_CUDA_CHECK(cudaStreamSynchronize(stream_));

@@ -32,6 +32,24 @@ TEST(PwSubspace, ComputeYlmGivesNormalizedCubicHarmonicsThroughF) {
     EXPECT_THROW(compute_ylm(x, y, z, r, 4, got.data()), std::invalid_argument);
 }
 
+TEST(PwSubspace, InitSubspaceEncodesKineticColumnsInDenseOrder) {
+    GVectorList modes{};
+    modes.g.resize(7);
+    modes.ekin = {2, 1, 1, 3, 0, 2, 3};
+    std::vector<std::complex<ATV::AccReal>> dense, compact;
+    std::vector<int> rows;
+    ASSERT_EQ(init_subspace(modes, {}, {}, {}, 1, dense), 4);
+    compact = dense;
+    ASSERT_EQ(init_subspace(modes, {}, {}, {}, 1, compact, nullptr, {}, nullptr,
+                            &rows),
+              4);
+    EXPECT_TRUE(compact.empty());
+    ASSERT_EQ(rows.size(), 4u);
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 7; ++i)
+            EXPECT_EQ(dense[7 * j + i], ATV::AccReal(i == rows[j]));
+}
+
 TEST(PwSubspace, InitSubspaceCompletesReflectedKineticPairs) {
     GVectorList modes{};
     modes.g.resize(7);

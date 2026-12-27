@@ -32,3 +32,13 @@ Absolute limits are 1e-5 Ha, 1e-4 Ha/Bohr and 2e-3 eV/Å³ per component,
 2e-5 Ry for FD entropy, exact zero for fixed entropy, and half the printed
 0.01 electron digit for magnetization. FP64 CUDA energy, forces and stress
 must also match CPU within 1e-9 relative, with exact zeros.
+
+## CUDA kinetic seeds
+
+For an unpaired cold start with too few atomic orbitals, each Davidson
+seed is a unit column in the plane-wave basis. The CPU selects rows in
+the same kinetic-energy order as the dense solve, including ties. For
+column j of a sphere with G modes, the device sets entry jG + row[j]
+to one after clearing the panel. One scatter covers all such spheres.
+The transfer takes one offset per column instead of G complex values.
+Warm starts and atomic seeds retain their dense orthogonalized columns.

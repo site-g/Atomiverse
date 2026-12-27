@@ -257,7 +257,10 @@ int init_subspace(const GVectorList& modes, AtomicOrbitalView orbitals,
                   const xt::xarray<std::complex<AccReal>>& trial, int n_bands,
                   std::vector<std::complex<AccReal>>& sub_vectors,
                   std::vector<std::complex<AccReal>>* seeds,
-                  std::span<const int> partner, std::vector<double>* scratch) {
+                  std::span<const int> partner, std::vector<double>* scratch,
+                  std::vector<int>* kinetic_rows) {
+    if (kinetic_rows)
+        kinetic_rows->clear();
     std::vector<double> local;
     auto& overlaps = scratch ? *scratch : local;
     int ng = modes.count();
@@ -312,6 +315,14 @@ int init_subspace(const GVectorList& modes, AtomicOrbitalView orbitals,
             n_sub = static_cast<int>(
                 std::count(selected.begin(), selected.end(), true));
         }
+    }
+    if (kinetic_rows && n_atom_states < nb && !have_wavefunctions
+        && partner.empty() && !seeds && n_sub >= nb) {
+        sub_vectors.clear();
+        kinetic_rows->resize(n_sub);
+        for (int j = 0; j < n_sub; ++j)
+            (*kinetic_rows)[j] = diag[j].idx;
+        return n_sub;
     }
     const int warm_states = have_wavefunctions ? nb : 0;
     sub_vectors.assign(static_cast<std::size_t>(n_sub + warm_states) * ng,

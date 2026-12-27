@@ -66,6 +66,9 @@ int orthonormalize(std::vector<std::complex<AccReal>>& sub_vectors, int ng,
 /// joint pool is orthogonalized so a warm occupied subspace cannot hide
 /// lower roots. `sub_vectors` is resized to n_sub × ws.n_g (row-major).
 ///
+/// @param kinetic_rows Optional compact output for pure plane-wave seeds.
+///        When populated, each entry gives the unit row of one column and
+///        sub_vectors is empty. Dense, cached and paired pools leave it empty.
 /// @param scratch Reusable projection storage for iterative solves.
 /// @param partner Optional conjugate indices for real Bloch seed noise.
 /// @return n_sub, the number of initial subspace vectors.
@@ -75,7 +78,8 @@ int init_subspace(const GVectorList& modes, AtomicOrbitalView orbitals,
                   std::vector<std::complex<AccReal>>& sub_vectors,
                   std::vector<std::complex<AccReal>>* seeds = nullptr,
                   std::span<const int> partner = {},
-                  std::vector<double>* scratch = nullptr);
+                  std::vector<double>* scratch = nullptr,
+                  std::vector<int>* kinetic_rows = nullptr);
 
 } // namespace internal
 } // namespace pw
