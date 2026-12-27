@@ -9,6 +9,9 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 26 replays](cpu-python.md#round-26-replays) for electrode observers,
+ONIOM, CASSCF, shell spin, UHF TDA, finite-difference Hessians and RHF cleanup checks.
+
 See [round 25 replays](cpu-python.md#round-25-replays) for Mie, MK and CHELPG,
 AM1 dynamics, bidirectional work, classical polarization, RHF polarizability
 and level shifting.

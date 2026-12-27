@@ -563,3 +563,62 @@ root and pytest from the copied `python/` directory.
   iteration two measures the first shifted update. Check converged
   physical energies separately. CUDA exposes a read-only property.
   See `hf-level-shift/8689acd2.jsonl` for PySCF verification.
+
+## Round 26 replays
+
+Use [backend lookup](#backend-lookup) for the IDs below. Evidence paths
+start at the capability evidence root, directly under each slug without
+`final/`. Run scripts from the product root and pytest from the Python copy.
+
+### CPU Python
+
+- **species-density-python** has no separate catalogue ID. Look up
+  `git show dev:docs/roadmap/electrodes.md | grep 'Species density profile'`.
+  Run `python -B -m pytest tests/test_species_density_profile.py`. Keep
+  the same `md.SpeciesDensityProfile` attached via `MD.set_observer` across
+  the volume change. Compare `mean_density` with the mean of the two
+  separately normalized profiles. See `species-density-python/recheck-7755688d5.jsonl`.
+- **capacitance-fluctuation-python** · `electrodes.capacitance-fluctuation`.
+  With Bash pipefail enabled, set `d=regressions/md/electrode-observables`
+  and run `python -B "$d/pin_capacitance_charge_fluctuation.py" | python -B "$d/check_capacitance_charge_fluctuation.py"`.
+  The checker reads 15 Limmer samples from stdin and registers
+  `md.CapacitanceChargeFluctuation` on local MD.
+  See `capacitance-fluctuation-python/verification.jsonl`.
+- **oniom-two-python** · `multiscale.oniom-two`. Run
+  `python -B regressions/multiscale/oniom/compare.py`. Attach RHF with
+  `QmmmOniom.set_engine` and the resulting term with `Evaluate.set_evaluator`.
+  Check mixed and all-QM masks against the PySCF and OpenMM terms.
+  See `oniom-two-python/recheck-51b8d9e4.jsonl`. The separate warm RHF
+  discrepancy on the larger system is outside this four-case replay.
+- **casscf-python-finish** · `post-hf.casscf.energy`. Run
+  `python -B -m pytest tests/test_hf_bindings.py -k casscf`.
+  Compare `scf.CASSCF(rhf, 2, 2).run(frame).e_casscf` with PySCF in Ha.
+  The electronic Frame energy is in eV. See `casscf-python-finish/v12-api.out`
+  and `casscf-python-finish/v12-perf.jsonl`.
+- **shell-spin** · `shell-spin`. Run
+  `python -B benchmarks/compare/dftb2-shell-spin-dftbplus/run.py` without
+  `--side` for the DFTB+ 26.1 O₂ and NO pins and the collapsed-spin control.
+  Set `DFTB2.spin_w_ha` to `av.kDftbSpinConstantsPbeHa` on the mio method.
+  The row-reordering solve lives in `regressions/semiempirical/dftb2/shell-spin-reorder.cpp`.
+  See `shell-spin/verified-cf0164e55.jsonl`.
+
+### CPU and CUDA evidence
+
+- **speed-uhf-tda** · `excited-states.uhf-tda`. After UHF convergence
+  call `av.UHFTDA(mf).run(n_states)` on CPU. Run the standalone
+  `regressions/scf/tddft/uhf-tda.cpp` client with `o2` and `water` for
+  paired native spectra. Its `h32` replay is CPU only. See
+  `speed-uhf-tda/verified-f92d52e06.jsonl`. Different SCF stopping
+  conditions make the scaled CUDA timing indicative only.
+- **cuda-hessian-general-forces** · `fd-hessian`. Use
+  `Hessian(device=device).run(frame)` after attaching evaluators.
+  Run `python -B -m pytest tests/test_vib.py -k hessian` with CUDA enabled.
+  For the 19 paired replays run
+  `python -B regressions/response/vibrations/check_fd_hessian.py "$fd_cpu" "$fd_gpu"`
+  with the standalone CPU executable first and the CUDA executable second.
+  See `cuda-hessian-general-forces/verify-2b1b21afb.jsonl`.
+- **debt-small-cleanup** adds no public method or catalogue row.
+  Use `hf.rhf.energy` for the water RHF check. See
+  `debt-small-cleanup/verify-803344138.jsonl` for CPU and CUDA checks
+  and LAMMPS comparisons. CUDA lacks a separate gradient threshold,
+  so the 48-atom timing cannot establish matched convergence.
