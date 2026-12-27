@@ -9,6 +9,9 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 21 replays](cpu-python.md#round-21-replays) for LJ-PME, GFN2 forces,
+B2PLYP, RHF multipoles, RT-TDHF, OBC, Langevin ramps and DFTB3 DampXH.
+
 See [round 20 replays](cpu-python.md#round-20-replays) for harmonic bond validation,
 CASCI, fixed-spin PW, direct RPA, spin-scaled MP2, D4, normal modes, HF derivatives,
 constant-potential electrodes and molecular optB88.
@@ -41,7 +44,7 @@ See [Morse bonds](cpu-python.md#round-10-morse-bonds) for the bonded Python repl
 The [Morse pair](morse.md) uses a different evaluator and different pins.
 
 See [CPU Python replays](cpu-python.md#round-9-replays) for earlier features,
-the [DampXH handoff](cpu-python.md#branch-handoffs) and the [catalogue lookup](cpu-python.md#backend-lookup).
+the [branch handoffs](cpu-python.md#branch-handoffs) and the [catalogue lookup](cpu-python.md#backend-lookup).
 
 Start with [WCA](wca.md), [Yukawa](yukawa.md) or [Morse](morse.md) using
 the [local CPU procedure](../SKILL.md#launch). For current states use the
