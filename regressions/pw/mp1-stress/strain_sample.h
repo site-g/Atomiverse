@@ -107,6 +107,8 @@ struct StrainSample {
             }
         }
         // Project onto fixed electron number to first order (dF/dN=mu).
+        if (!(std::abs(charge - prob.ions.n_elec) < 1e-8L))
+            throw std::runtime_error("invalid strain occupation sum");
         energy -= mu * (charge - prob.ions.n_elec);
         std::vector<Complex> total(gv.count()), channel(gv.count());
         std::vector<std::array<double, 4>> fields(size * spins);
@@ -139,7 +141,9 @@ struct StrainSample {
             if (g2 >= 1e-16)
                 energy += volume * 2 * pi * std::norm(total[g]) / g2;
         }
-        long double exc = 0;
+        // As in XCBuilder's compensated_xc_energy, retain roundoff across
+        // the quadrature. Here the accumulator must exceed FP64 precision.
+        long double exc = 0, compensation = 0;
         for (std::size_t r = 0; r < size; ++r) {
             const auto& a = fields[r];
             const auto& b = fields[r + (spins - 1) * size];
@@ -154,8 +158,12 @@ struct StrainSample {
                 ab += a[d] * b[d];
                 bb += b[d] * b[d];
             }
-            exc +=
-                xc::evaluate_xc(method.xc, up, down, aa, ab, bb).energy_density;
+            const auto term =
+                xc::evaluate_xc(method.xc, up, down, aa, ab, bb).energy_density
+                - compensation;
+            const auto next = exc + term;
+            compensation = (next - exc) - term;
+            exc = next;
         }
         return 2 * (energy + volume * exc / size + prob.ions.ew_total);
     }

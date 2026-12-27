@@ -78,6 +78,42 @@ The required `STRAIN_RY` row in each FD log lists the twelve converged
 free energies in Ry, positive then negative strain for each Voigt lane.
 The checker compares each energy independently at the same relative limit
 as the derived stresses. A common shift can cancel in the derivative.
+
+For the strain control link the measurement executable with FFTW's
+long-double library (`-lfftw3l`) as well as `atomiverse`. Use a host with
+extended `long double` precision. For example, run
+`mp1_measure h3-uks-pbe-gamma fd`. Each `CONTRACTED_RY` line gives the
+independently contracted free energy of that sample. Each must agree with
+the same solve's reported total within 1e-9 relative. The raw totals remain
+in `STRAIN_RY`. Subtracting two rounded H₃ totals would lose more than the
+allowed stress error even at a separation of one FP64 spacing.
+
+For these single-rank, core-free PBE-family MP1 controls, `strain_sample.h`
+reads the converged Ritz vectors and spectrum once after each standalone
+solve. Each backend supplies its own orbitals, eigenvalues and chemical
+potential. The common host postprocessor uses the variational form of
+the same free energy in Hartree,
+
+$$
+F = \sum_i w_i f_i \frac{\langle c_i|T+V_{NL}|c_i\rangle}{\langle c_i|c_i\rangle}
+  + \Omega \sum_G \mathrm{Re}(\rho_G^* V_{loc,G})
+  + 2\pi\Omega\sum_{G\ne0}\frac{|\rho_G|^2}{G^2}
+  + E_{xc}+E_{ion}-TS-\mu(\sum_i w_i f_i-N).
+$$
+
+Here the weights include spin degeneracy. The last term removes the
+first-order error in electron count at the numerical chemical potential.
+The normalized orbital density uses the same signed MP1 occupations as
+the kinetic and separable projector terms. This replaces the eigenvalue
+sum minus Hartree and XC potential integrals by the equivalent expectation
+of the one-electron operators at self-consistency. The occupations and
+entropy follow QE 7.6 `wgauss` and `w1gauss`. The FFTs, spectral density
+gradients, contractions and strain subtraction use extended precision.
+The XC point law still uses native FP64. For B orbitals, M quadrature
+points, P projectors and at most G plane waves per orbital, the cost is
+O(B (M log M + P G)). This diagnostic adds no SCF iterations and uses
+no analytic stress. Ordinary runs leave orbital retrieval disabled.
+
 For each CUDA request the `cpu_twin` comparison uses the matching CPU mode
 and orientation. The limit for each FP64 energy, force and stress component
 is 1e-9 times the absolute CPU value, including exact agreement at zero. A driver must

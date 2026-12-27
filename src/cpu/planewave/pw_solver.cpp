@@ -451,6 +451,16 @@ PWResult& PW::run(const cpu::Frame& frame) {
                                      : std::abs(metrics_.energy - previous);
     };
 
+    const auto retain_block = [&](std::size_t i, const auto& orbitals,
+                                  std::span<const AccReal> levels) {
+        auto& block = strain_bands_->emplace_back();
+        block.spin = i / n_kpts;
+        block.ik = i % n_kpts;
+        block.k_weight = prob.mesh.kg.weights[block.ik];
+        block.coefficients = orbitals;
+        block.epsilon_ha.assign(levels.begin(), levels.end());
+    };
+
     // ── SCF loop (all product paths → Driver stages) ──
     // Path-local StepFns capture prologue state; drive_stage_loop_ owns
     // iteration + PwConverged. Residual free `for (iter) { break; }` is gone.
@@ -676,17 +686,9 @@ PWResult& PW::run(const cpu::Frame& frame) {
             });
 
         const bool conv = drive_stage_loop_(max_iter, result_, frame);
-        if (conv && strain_bands_) {
-            for (std::size_t i = 0; i < wfc_sk.size(); ++i) {
-                auto& block = strain_bands_->emplace_back();
-                block.spin = i / n_kpts;
-                block.ik = i % n_kpts;
-                block.k_weight = prob.mesh.kg.weights[block.ik];
-                block.coefficients = wfc_sk[i];
-                const auto& levels = evals_sk[i];
-                block.epsilon_ha.assign(levels.begin(), levels.end());
-            }
-        }
+        if (conv && strain_bands_)
+            for (std::size_t i = 0; i < wfc_sk.size(); ++i)
+                retain_block(i, wfc_sk[i], evals_sk[i]);
         if (conv) {
             if (log_rank0)
                 ATV_INFO("[pw] converged iter={} energy_ry={:.8f} "
@@ -830,17 +832,9 @@ PWResult& PW::run(const cpu::Frame& frame) {
             });
 
         const bool conv = drive_stage_loop_(max_iter, result_, frame);
-        if (conv && strain_bands_) {
-            for (std::size_t i = 0; i < wfc_k.size(); ++i) {
-                auto& block = strain_bands_->emplace_back();
-                block.spin = i / n_kpts;
-                block.ik = i % n_kpts;
-                block.k_weight = prob.mesh.kg.weights[block.ik];
-                block.coefficients = wfc_k[i];
-                const auto& levels = bands.energies(i);
-                block.epsilon_ha.assign(levels.begin(), levels.end());
-            }
-        }
+        if (conv && strain_bands_)
+            for (std::size_t i = 0; i < wfc_k.size(); ++i)
+                retain_block(i, wfc_k[i], bands.energies(i));
         if (conv) {
             if (log_rank0)
                 ATV_INFO("[pw] converged iter={} energy_ry={:.8f} "
