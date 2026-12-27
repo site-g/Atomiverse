@@ -241,7 +241,7 @@ a row identifies a separate device replay.
 | angle-fourier · `forcefield.angle-fourier` | Run `forcefield/angle-fourier/proof.py`. Import `Fourier` from `atomiverse.potentials.angle`. Exercise both `Evaluate.run(frame)` and `MD.run(frame, 0)`. | Eleven LAMMPS 20250722 pins and two coefficient controls in `verify-5082f972.jsonl`. |
 | polymer-pivot-proof · [Local polymer rotations, pivot, reptation](../../../../docs/roadmap/sampling.md) | Set `d=regressions/mc/polymer-pivot-proof` and run `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python -B "$d/replay.py" "$d/pin.jsonl"`. Attach `PivotMove` via `MC.set_mover`. Check rollback on rejection. | Analytic geometry and canonical acceptance in `verification-d7d7e7779.jsonl`. |
 | joint-relax-proof · `cell-joint` | Set `d=regressions/minimizer/cell-relax`. With pipefail enabled run `ATV_LOG_LEVEL=warn OMP_NUM_THREADS=1 python -B "$d/replay.py" \| python -B "$d/check.py"` for CPU `Minimize.set_optimizer(JointIsotropicRelax(...))`. For CUDA compile `replay.cpp` as CUDA C++20 with `CELL_CUDA`. | OpenMM Reference and paired native checks in `verify-65c6e5f0b.jsonl`. The exact combined step reaches 2.53125. CUDA evidence covers C++ only. |
-| rattle-proof · `md.rattle` | Run `dynamics/rattle/replay.py` for `MD.set_observer(FixRattle(...))`. The script selects CPU explicitly. Passing `--shake` changes the constraint. For the CUDA replay see the device selection in the archived commands. | LAMMPS 20250722 in `verify66/results.jsonl`. CPU matched all 526 states. CUDA matched 525 and missed off-manifold startup at zero steps (`cuda-rattle-startup`). |
+| rattle-proof · `md.rattle` | Run `dynamics/rattle/replay.py` for `MD.set_observer(FixRattle(...))`. Use `--paired` for the [current FP64 replay](#round-36-replays). Passing `--shake` changes the constraint. | LAMMPS 20250722 in `verify66/results.jsonl`. CPU matched all 526 states. The historical CUDA run matched 525 and missed off-manifold startup at zero steps (`cuda-rattle-startup`). |
 | hf-x2c · `hf.x2c` | Use `scf.RHF("STO-3G", x2c=True)` with `run(frame)` and `forces(frame)`. Run pytest on the copied `tests/test_hf_bindings.py -k x2c`. Use the `x2c` method in `benchmarks/scf/bench_x2c.py` for the comparison. | Contracted PySCF with `xuncontract=False` in `review-2d513296c.jsonl`. Iodine ECP must be rejected. |
 | rks-tda-python · `excited-states.rks-tda` | Run `scf/tddft/rks-tda.py` after staging HF. Converge RKS before `RKSTDA(mf).run(n, channel)`. Check the lowest benzene singlet as well as both methane channels. | Seven PySCF pin sets in `recheck-60cdc21a1.jsonl`. |
 
@@ -272,8 +272,8 @@ Keep each job's extension copy private for the lifetime of its Python processes.
 | dftb2-k-pin · `dftb2-k-pin` | Run `regressions/semiempirical/dftb2/dftb2_k.py`. Call `DFTB2.stress(frame)` explicitly for both meshes. | CPU Python, 24-atom water against DFTB+ 26.1 in `independent-eca5e65b8.jsonl`. The separate carbon energy discrepancy also occurred on dev. |
 | gpw-periodic-python · `dft.gpw.periodic` | Run `regressions/gpw/pbe-family/python_rks.py` for `GpwDft.run(frame)` and `forces(frame)`. Use `--pin` only to regenerate CP2K observations. | CPU Python, three CP2K 2026.2 pins in `check-1ca30fa61/results.jsonl`. Native CUDA rows do not establish Python support. |
 | pw-external-nc-cuda · [External scalar NC provider](../../../../docs/roadmap/dft.md) | Follow `examples/extensions/nc/README.md` with the full example and relocated installation. Run `nc-extension si2` and `lifecycle` on CPU and `nc-extension cuda` on device. Check rejection followed by retry. | C++ CPU and RTX 5090 against QE 7.6 in `verify-vx-9720612b9.jsonl`. Si₈ device trials exceeded the CPU deadline. The elapsed bounds are incomplete timings. |
-| csvr-proof · [Bussi / CSVR](../../../../docs/roadmap/molecular-dynamics.md) | Run `OMP_NUM_THREADS=1 python -B -m benchmarks.compare.csvr.compare regressions/dynamics/csvr-equilibrium/equilibrium.jsonl` for CPU. The CUDA replay uses `trajectory(..., device="cuda")`. Compare kinetic energy moments for both group choices. | LAMMPS 20250722 and canonical moments, CPU and RTX 5090 in `verify-b0ec0163.jsonl`. Enable component profiling before reading component step counts. |
-| pppm-python · [ik PPPM](../../../../docs/roadmap/force-fields.md) | Build the `pppm-proof.cpp` witness per `regressions/longrange/pppm/REFERENCE.md`. With LAMMPS importable, pass the witness executable path to `regressions/longrange/pppm/replay.py`. The script selects CPU. Use the archived device records for CUDA, including pressure for MD virials. | CPU and RTX 5090, 70 requests and four live snapshots in `verify-86463bef6.jsonl`. Match the two 5³ requests to effective 6³ pins. |
+| csvr-proof · [Bussi / CSVR](../../../../docs/roadmap/molecular-dynamics.md) | Run `OMP_NUM_THREADS=1 python -B -m benchmarks.compare.csvr.compare regressions/dynamics/csvr-equilibrium/equilibrium.jsonl` for CPU. Use [paired samples](#round-36-replays) for CUDA. Compare kinetic energy moments for both group choices. | LAMMPS 20250722 and canonical moments, CPU and RTX 5090 in `verify-b0ec0163.jsonl`. Enable component profiling before reading component step counts. |
+| pppm-python · [ik PPPM](../../../../docs/roadmap/force-fields.md) | Build the `pppm-proof.cpp` witness per `regressions/longrange/pppm/REFERENCE.md`. With LAMMPS importable, pass the witness executable path to `regressions/longrange/pppm/replay.py`. The second positional argument selects [CUDA](#round-36-replays) and supplies the CPU records. | CPU and RTX 5090, 70 requests and four live snapshots in `verify-86463bef6.jsonl`. Match the two 5³ requests to effective 6³ pins. |
 | anisotropic-relax-proof · `cell-aniso` | Set `d=regressions/minimizer/cell-relax`. With pipefail and one OpenMP thread run `python -B "$d/replay_python.py" \| grep -v '^\[' \| python -B "$d/check.py" --python`. For CUDA Python use [round 33](#round-33-replays). The C++ client uses `CELL_CUDA` and omits `--python` on the checker. | CPU Python and CUDA C++ against OpenMM in `verify.jsonl` and `verify-commands`. Check masked endpoints even for the large step budget. |
 | cis-grad · `excited-states.rhf.cis-grad` | Run `regressions/scf/tddft/cis-grad/check.py`. Use zero-based singlet indices with `TDA.forces(frame, state=s, h=0.0, analytic=True)`. Compare total forces to negative gradients. | CPU Python, water and formaldehyde against PySCF in `verify-b52e47785.jsonl`. CUDA energy evidence cannot verify forces. |
 | hremd-exchange-energy · `sampling.hremd` | Run `regressions/path/replica-exchange/check_hremd.py`. After `HRemd.run`, check receiving energies, tags and rejection rollback. | CPU Python, analytic harmonic exchange probability and 615 acceptances in 1,000 trials in `verify-7df1f69c9.jsonl`. |
@@ -543,8 +543,8 @@ root and pytest from the copied `python/` directory.
 - **classical-polarization-python** · `electrodes.classical-polarization-python`.
   Run `python -B regressions/md/classical-polarization/replay.py`.
   Retain the observer passed to local `MD.set_observer`. Read its
-  `dipole` and `polarization` after each step on the same orthorhombic
-  Frame so image crossings contribute. See
+  `dipole` and `polarization` after each step on the same Frame so
+  image crossings contribute. See [tilted cells](#round-36-replays). See
   `classical-polarization-python/verify-f115cec2.jsonl` for analytic checks.
 - **hf-level-shift** · `hf.level_shift`. Run
   `python -B -m pytest tests/test_hf_bindings.py -k rhf_level_shift`. Set
@@ -978,3 +978,43 @@ The first table records CPU runs only. It makes no CUDA claim.
 | `forcefield.angle-charmm` | Run `python regressions/forcefield/angle-charmm/proof.py --cuda` for both Evaluate and MD against LAMMPS. Include zero and nonzero Urey–Bradley coefficients. | `cuda-angle-charmm/ac221ea26.jsonl` |
 | [NDDO](../../../../docs/roadmap/semiempirical.md#1-nddo) | Pair the public Python calls with `regressions/semiempirical/nddo_first_stop.cpp`. Check the first qualifying iteration on both backends and use the archived OpenMOPAC pins. SQM supplied timings only. | `cuda-nddo-device-convergence/verify-7d54c1f1e.jsonl` |
 | `hf.rhf.energy` | The CUDA eigensolver split adds no capability row. Use the archived `replay.py` beside the results for public RHF against PySCF. The solver now lives in `src/cuda/linalg/`. | `split-src-cuda-scf-eigen-solver-cu/results.jsonl` |
+
+## Round 36 replays
+
+Use the [backend lookup](#backend-lookup) with the IDs below at the product
+revision. For rows without a dedicated ID, follow the chapter link. The
+tables group the evidence collected this round. Paths in the final column
+start at the [evidence root](#landed-on-dev) directly, without `final/`.
+Run Python clients from the product root with the matching staged extension.
+Launch `TACK_BASE=dev "$R/.tack/deps/merge.sh" check` from the host in the
+committed worktree, where `R` is the main checkout. It submits its own jobs.
+
+### CPU and CUDA evidence
+
+| Backend lookup | Public replay and scope | Evidence |
+| --- | --- | --- |
+| `md.csvr` | Use `MD.set_thermostat(CSVR(...))`. Run `OMP_NUM_THREADS=1 python -m benchmarks.compare.csvr.compare regressions/dynamics/csvr-equilibrium/equilibrium.jsonl` with `--cpu-samples cpu.npz`, then reuse the file with `--device cuda --cpu-samples cpu.npz`. Check whole-system and COM groups, ramps and split runs. | `cuda-csvr-proof/checks.jsonl` |
+| `electrodes.classical-polarization-python` | Run `regressions/md/classical-polarization/replay.py --cuda` for signed images, tilted cells and continuation. The orthorhombic limit still applies to FixDfield. | `cuda-classical-polarization-python/verify42.jsonl` |
+| `sampling.kmc.clock` | Pass the sibling `pin.jsonl` and then `cpu` or `cuda` to `regressions/mc/kmc-clock-proof/replay.py`. Check absolute waiting times as well as channel frequencies. | `cuda-kmc-clock-proof/verify7cb55.jsonl` |
+| `dft.gpw.periodic` | Follow the CP2K cases in `benchmarks/periodic/bench_gpw.py` and the recorded native commands. CPU covered 28 cases and CUDA 27. Check the 16 termination guards separately. Python `gpw.GpwDft` covers CPU. | `cuda-gpw-resident-control/54da4baec-verify.jsonl` |
+| `md.rattle` | Run `regressions/dynamics/rattle/replay.py --paired` for all 526 LAMMPS states, including off-manifold startup and continuation. Both backends now pass. | `cuda-rattle-proof/verify-f6e010ab4.jsonl` |
+| `forcefield.mie-cut` | Run `benchmarks/compare/mie-cut/replay.py --cuda` with `MieCut` through Evaluate and MD for 24 LAMMPS cases. | `cuda-mie-cut/verify941.jsonl` |
+| [L-BFGS](../../../../docs/roadmap/optimization.md) | Run `regressions/minimizer/lbfgs-stationary-roundoff/replay.py --device cuda` and repeat with `cpu`. Require unchanged coordinates and force convergence at iteration two. | `cuda-lbfgs-stationary-roundoff/verify-a6ce1d3.jsonl` |
+| `normal-modes` | Run `regressions/response/vibrations/check_cartesian.py` with `cpu` and `cuda` separately. Pass the two output files back to the script in that order to check `Hessian(device=device).run_from_cartesian(frame, matrix)` and degenerate subspaces. | `cuda-normal-modes-live/verify-2581038db.jsonl` |
+| `multiscale.qeq-population` | Run `regressions/multiscale/qeq_population/check.py --device cuda` and repeat with `cpu`. Check the total charge after `QEq.run` and exercise the charged Frame through Evaluate separately. | `cuda-qeq-population/verify-4bb6e90f4.jsonl` |
+| `hf.uhf.energy`, `excited-states.uhf-tda` | Use `scf.UHF` and `scf.CudaUHF` with separate alpha and beta populations. Compare both spin channels to PySCF and retain the O₂ and water TDA checks. | `cuda-uhf-device-convergence/verify-139ac9a.jsonl` |
+| [ik PPPM](../../../../docs/roadmap/force-fields.md) | Follow `regressions/longrange/pppm/REFERENCE.md` to build both witnesses. Run `python -m regressions.longrange.pppm.replay ./cpu_pppm`, save the JSON records, then repeat with `./cuda_pppm cpu.jsonl`. Request `press` in CUDA thermo for MD virials. | `cuda-pppm-python/verify-1eb.jsonl` |
+
+### CPU evidence
+
+| Backend lookup | Public replay and scope | Evidence |
+| --- | --- | --- |
+| `forcefield.bond-table` | Run `regressions/forcefield/bond-table/proof.py` with `atomiverse.potentials.bond.Table` through Evaluate and MD. Keep the independent LAMMPS force column. | `tabulated-bond/verify-stdout.log` |
+| `sampling.wang-landau` | Run `regressions/mc/wang-landau/replay.py` without limiting it to deterministic cases. Check the midpoint bin and all 64 density estimates after `MC.set_wang_landau`. | `wang-landau/verifyresults.jsonl` |
+| `dftb2-k-pin` | Run `regressions/semiempirical/dftb2/dftb2_carbon.py`. Match DFTB+ 26.1 GEN length conversion before comparing the displaced 512-carbon cell. | `dftb2-carbon-energy/verify-924933c3a.jsonl` |
+| `dft.rks.energy`, `dft.uks.energy`, `dft.rks.gradient`, `dft.uks.gradient` | Run the adapter example in `regressions/scf/pw92/REFERENCE.md`. Standalone molecular correlation uses LibXC `LDA_C_PW` (12). The modified coefficients are a control. | `mol-pw92/verify.jsonl` |
+| `md.smd-cvel` | Run `benchmarks/compare/smd-cvel/replay.py` with `FixSMD` and `mode="cvel"`. Check group masks, periodic crossings and continued work against LAMMPS. | `smd-cvel/verified.jsonl` |
+| `sampling.generalized-reptation` | Pass the compiled sibling `trace.cpp` executable to `regressions/mc/generalized-reptation/replay.py`. Check OpenMM bending energies and exact rollback for `GeneralizedReptationMove`. | `generalized-reptation/verify.stdout` |
+| `excited-states.cvs-eom-ip-ccsd` | Run `regressions/scf/eom-cc/cvs-ip/check.py` for `scf.CCSD(rhf).cvs_eom_ip_ccsd(frame, n_core, n_states)`. Include the full-space limit among the PySCF checks. | `cvs-eom/head-2b2d5d7.jsonl` |
+| `electrodes.ewald-2d` | Run `regressions/md/electrode-ewald-2d/replay.py`. Select the open-z solver with `ConstPotBO(eta, alpha, cutoff, accuracy)`. There is no `electrostatics` keyword. | `electrode-ewald-2d/facba8534.jsonl` |
+| `forcefield.wall.morse` | Run `regressions/forcefield/wall-morse/replay_python.py` for `FixWallMorse` through Evaluate and MD against 44 LAMMPS cases. | `wall-morse/verify.log` |

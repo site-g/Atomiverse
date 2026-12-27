@@ -9,6 +9,10 @@ Under the [evidence root](cpu-python.md#landed-on-dev), see
 CPU trials and `fix-unresolved-public-api-prerequisite/receipt-1bff018.jsonl`
 for the decision replay. Neither tooling item qualifies a product backend.
 
+See [round 36 replays](cpu-python.md#round-36-replays) for paired CUDA
+checks including RATTLE startup, CSVR, PPPM and Cartesian modes, plus
+CPU checks from tabulated bonds through CVS-EOM.
+
 See [round 35 replays](cpu-python.md#round-35-replays) for force projections,
 PairTable, Tersoff, Ewald2D, CHARMM angles and electronic structure.
 
