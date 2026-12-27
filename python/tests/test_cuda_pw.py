@@ -61,7 +61,7 @@ def test_cuda_pw_fixed_triplet():
     frame = molpy.Frame()
     frame.meta["units_style"] = "electronic"
     frame.box = molpy.Box(molpy.core.Cell.matrix(
-        [[4.21, 0., 0.], [.3, 4., 0.], [.2, .1, 3.8]]
+        [[4.21, .3, .2], [0., 4., .1], [0., 0., 3.8]]
     ))
     atoms = molpy.Block()
     for axis, pair in zip("xyz", ((1.2, 2.8), (1.1, 1.9), (1., 1.6))):
