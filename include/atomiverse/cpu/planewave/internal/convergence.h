@@ -60,7 +60,7 @@ inline constexpr AccReal kFinalSolveMargin = AccReal(0.5);
 ///        CUDA. A fresh solve from the converged potential needs no more;
 ///        exhausting it fails the residual certification instead of
 ///        returning unconverged bands.
-inline constexpr int kFinalSolveSweeps = 40;
+inline constexpr int kFinalSolveSweeps = 80;
 
 /// @brief Stopping residual of a final band solve certified at `certified`.
 /// @param certified Band residual norm the solve is checked against [Ha].
