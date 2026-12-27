@@ -274,7 +274,7 @@ Keep each job's extension copy private for the lifetime of its Python processes.
 | pw-external-nc-cuda · [External scalar NC provider](../../../../docs/roadmap/dft.md) | Follow `examples/extensions/nc/README.md` with the full example and relocated installation. Run `nc-extension si2` and `lifecycle` on CPU and `nc-extension cuda` on device. Check rejection followed by retry. | C++ CPU and RTX 5090 against QE 7.6 in `verify-vx-9720612b9.jsonl`. Si₈ device trials exceeded the CPU deadline. The elapsed bounds are incomplete timings. |
 | csvr-proof · [Bussi / CSVR](../../../../docs/roadmap/molecular-dynamics.md) | Run `OMP_NUM_THREADS=1 python -B -m benchmarks.compare.csvr.compare regressions/dynamics/csvr-equilibrium/equilibrium.jsonl` for CPU. The CUDA replay uses `trajectory(..., device="cuda")`. Compare kinetic energy moments for both group choices. | LAMMPS 20250722 and canonical moments, CPU and RTX 5090 in `verify-b0ec0163.jsonl`. Enable component profiling before reading component step counts. |
 | pppm-python · [ik PPPM](../../../../docs/roadmap/force-fields.md) | Build the `pppm-proof.cpp` witness per `regressions/longrange/pppm/REFERENCE.md`. With LAMMPS importable, pass the witness executable path to `regressions/longrange/pppm/replay.py`. The script selects CPU. Use the archived device records for CUDA, including pressure for MD virials. | CPU and RTX 5090, 70 requests and four live snapshots in `verify-86463bef6.jsonl`. Match the two 5³ requests to effective 6³ pins. |
-| anisotropic-relax-proof · `cell-aniso` | Set `d=regressions/minimizer/cell-relax`. With pipefail and one OpenMP thread run `python -B "$d/replay_python.py" \| grep -v '^\[' \| python -B "$d/check.py" --python`. For CUDA compile `replay.cpp` with `CELL_CUDA` and omit `--python` on the checker. | CPU Python and CUDA C++ against OpenMM in `verify.jsonl` and `verify-commands`. Check masked endpoints even for the large step budget. |
+| anisotropic-relax-proof · `cell-aniso` | Set `d=regressions/minimizer/cell-relax`. With pipefail and one OpenMP thread run `python -B "$d/replay_python.py" \| grep -v '^\[' \| python -B "$d/check.py" --python`. For CUDA Python use [round 33](#round-33-replays). The C++ client uses `CELL_CUDA` and omits `--python` on the checker. | CPU Python and CUDA C++ against OpenMM in `verify.jsonl` and `verify-commands`. Check masked endpoints even for the large step budget. |
 | cis-grad · `excited-states.rhf.cis-grad` | Run `regressions/scf/tddft/cis-grad/check.py`. Use zero-based singlet indices with `TDA.forces(frame, state=s, h=0.0, analytic=True)`. Compare total forces to negative gradients. | CPU Python, water and formaldehyde against PySCF in `verify-b52e47785.jsonl`. CUDA energy evidence cannot verify forces. |
 | hremd-exchange-energy · `sampling.hremd` | Run `regressions/path/replica-exchange/check_hremd.py`. After `HRemd.run`, check receiving energies, tags and rejection rollback. | CPU Python, analytic harmonic exchange probability and 615 acceptances in 1,000 trials in `verify-7df1f69c9.jsonl`. |
 | pbe0-proof · [molecular KS IDs](#molecular-ks-campaign) | Select PBE0 in the RKS and UKS adapters in `benchmarks/scf/dft.py`. Check cold and warm energies and forces with the attested extension. | CPU Python, 14 energies and 57 force components against PySCF in `v9707-attested.jsonl` and `v9707-results.jsonl`. |
@@ -844,3 +844,62 @@ bonds, SETTLE, sodium spectra, NPA, spin PBE, RHF Hessian and PW grid checks.
   See `speed-higher-l-integrals/independent-70d677c84.jsonl` for the
   14 public cases and `speed-higher-l-integrals/verify-37d979ddc.jsonl`
   for the subsequent replay.
+
+## Round 33 replays
+
+Read both backend states via the [backend lookup](#backend-lookup) for
+each ID on dev. The scopes below describe the public calls verified here.
+Evidence paths start at the [evidence root](#landed-on-dev) before the slug.
+Use the staged Python environment above, with the product root also on
+`PYTHONPATH` for imports from `benchmarks`. Wait for linking to finish
+before copying the extension into a private staging directory.
+
+- **GPW mesh** · `dft.gpw.periodic`. Run
+  `python -B regressions/gpw/pbe-family/python_k_mesh.py` on CPU.
+  Pass `k_mesh`, `k_gamma_centered` and `k_time_reversal` to
+  `atomiverse.gpw.GpwDft` before `build(frame)` and `run(frame)`.
+  Both Si₄ centerings use full CP2K 2026.2 grids as references with
+  folding on and off. See `gpw-k-mesh-python/verified-6c68ea1f.jsonl`.
+- **GPW diagonal stress** · `dft.gpw.periodic`. Run
+  `python -B regressions/gpw/pbe-family/python_rks.py` on CPU for
+  fixed-occupation Γ RKS. Both GPW scripts accept `--pin` for fresh
+  CP2K records. Use `ENERGY_FORCE` for numerical stress on water.
+  `GpwDft.stress(frame)` returns intensive stress in eV/Å³ with zero
+  shear. The Frame stores that vector times volume. See
+  `gpw-diagonal-stress-python/ba60d37bc.jsonl`. Neither GPW replay
+  establishes CUDA Python coverage.
+- **DFTB2 shear** · `dftb2-gamma-shear`. Run
+  `python -B regressions/semiempirical/dftb2/dftb2_gamma_shear.py`
+  on CPU alongside the multi-k check `dftb2_k.py` in that directory.
+  Compare `DFTB2.stress(frame)` and `last_stress()` against the 24-atom
+  DFTB+ 26.1 pin. The three simple shears need no factor of two.
+  See `dftb2-gamma-shear/verify-df95a7ca6.jsonl`.
+- **Langevin clock** · `md.langevin`. Follow the [round 21](#round-21-replays)
+  `ramp.py` commands with the matching diagnostic binary and Python
+  device. Check setup, continuation, final steps and outer rRESPA among
+  all 96 LAMMPS 20250722 targets on CPU and CUDA. See
+  `langevin-verlet-ramp-clock-cuda/verify-6587be89a.jsonl`.
+- **Gaussian electrode charge** · use the [electrode roadmap](../../../../docs/roadmap/electrodes.md)
+  row of that name. There is no separate catalogue ID. In
+  `tools/metalwalls_oracle/inputs/metalwalls/gaussian-electrode-charge`
+  run `python -B pin_gaussian_coul.py cases.json` with mpmath and save stdout.
+  From the product root feed it on stdin to
+  `python -B regressions/md/constant-potential/gaussian-coul-python.py both`
+  in the FP64 GPU job. The positional selector defaults to CPU.
+  Use `Evaluate` with a neighbor list and `PairGaussianCoul`. Positive
+  inverse widths must remain finite and positive in CUDA force precision.
+  See `cuda-gaussian-coul-python/v619both.jsonl` for 23 analytic checks
+  per backend including self-energy cases.
+- **Anisotropic relaxation** · `cell-aniso`. Set
+  `d=regressions/minimizer/cell-relax`, enable pipefail and use one OpenMP
+  thread. Run `python -B "$d/replay_python.py" --device cuda | grep -v '^\[' | python -B "$d/check.py" --python`
+  in the GPU job and use `--device cpu` on testbox. Keep
+  `AnisotropicCellRelax(relax_z=False)` independent of the
+  `StressConverged` choice of `check_z`. See
+  `cuda-anisotropic-relax-proof/verify-e372.jsonl` for 12 OpenMM and
+  analytic checks.
+- **Harmonic PIMD** · `md.pimd`. Import `Pimd` from `atomiverse.path`.
+  Run `python -B regressions/path/pimd/check_harmonic.py --device cpu`
+  and repeat with `--device cuda` in the GPU job. Check continuation
+  and all four 4,096-seed ensembles against the analytic pins. Local
+  PILE has separate CPU evidence. See `cuda-pimd/verify-6dc768230.jsonl`.
