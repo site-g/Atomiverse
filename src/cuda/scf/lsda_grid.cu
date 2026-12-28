@@ -113,19 +113,24 @@ __global__ void gather(int n, const int* index, const double* density,
     }
 }
 __global__ void density_rows(int n, const double* phi, const double* product,
-                             double* rho) {
+                             double* rho, bool spin) {
     int start = blockIdx.x * n * B + threadIdx.x;
     double sum = 0;
     for (int j = 0; j < n; ++j)
         sum += phi[start + B * j] * product[start + B * j];
+    // A molecular density is positive semidefinite. Remove cancellation
+    // noise before the signed PW kernel and propagate invalid panels as NaN.
+    if (spin && sum < 0)
+        sum = sum < -1e-14 ? NAN : 0;
     rho[blockIdx.x * B + threadIdx.x] = sum;
 }
 __global__ void weight_rows(int n, const double* weight, double* rho,
                             double* eps, const double* v, const double* phi,
-                            double* product) {
+                            double* product, const double* beta) {
     int i = blockIdx.x * B + threadIdx.x;
+    if (eps)
+        eps[i] *= weight[i] * (rho[i] + (beta ? beta[i] : 0));
     rho[i] *= weight[i];
-    eps[i] *= rho[i];
     for (int j = 0; j < n; ++j) {
         int k = (blockIdx.x * n + j) * B + threadIdx.x;
         product[k] = (weight[i] * v[i]) * phi[k];
@@ -151,7 +156,8 @@ __global__ void assemble(int n, int count, const int* inverse,
 } // namespace
 
 void LsdaGrid::build(const cpu::scf::native::Atom* atoms,
-                     const SCFWorkspace& ws, cudaStream_t stream) {
+                     const SCFWorkspace& ws, cudaStream_t stream,
+                     bool polarized) {
     n_ = ws.n;
     BeckeGrid grid(atoms, ws.natm, GridLevel::MatchPySCF);
     const auto atomic = grid.atomic_templates();
@@ -206,9 +212,9 @@ void LsdaGrid::build(const cpu::scf::native::Atom* atoms,
     flags.resize(columns + 1);
     prefix.resize(columns + 1);
     weight_.resize(rows);
-    rho_.resize(rows);
+    rho_.resize(rows * (polarized ? 2 : 1));
     eps_.resize(rows);
-    v_.resize(rows);
+    v_.resize(rho_.size());
     phi_.resize(columns * B);
     product_.resize(columns * B);
     matrices_.resize(columns * n_);
@@ -230,34 +236,47 @@ void LsdaGrid::build(const cpu::scf::native::Atom* atoms,
 
 void LsdaGrid::integrate(const double* density, double* potential,
                          double* totals, cublasHandle_t blas,
-                         cudaStream_t stream) {
+                         cudaStream_t stream, const double* beta,
+                         double* vbeta) {
     int n = n_, rows = blocks_ * B;
     double one = 1, zero = 0;
     auto phi = phi_.data().get(), product = product_.data().get(),
          mat = matrices_.data().get();
     auto rho = rho_.data().get(), eps = eps_.data().get(), v = v_.data().get();
-    gather<<<blocks_, B, 0, stream>>>(n, index_.data().get(), density, mat);
-    if (cublasDgemmStridedBatched(blas, CUBLAS_OP_N, CUBLAS_OP_N, B, n, n, &one,
-                                  phi, B, B * n, mat, n, n * n, &zero, product,
-                                  B, B * n, blocks_)
-        != CUBLAS_STATUS_SUCCESS)
-        throw std::runtime_error("RKS density GEMM");
-    density_rows<<<blocks_, B, 0, stream>>>(n, phi, product, rho);
-    xc::xc_lsda_grid(rho, v, eps, rows, stream);
-    weight_rows<<<blocks_, B, 0, stream>>>(n, weight_.data().get(), rho, eps, v,
-                                           phi, product);
+    for (int spin = 0; spin < (beta ? 2 : 1); ++spin) {
+        gather<<<blocks_, B, 0, stream>>>(n, index_.data().get(),
+                                          spin ? beta : density, mat);
+        if (cublasDgemmStridedBatched(blas, CUBLAS_OP_N, CUBLAS_OP_N, B, n, n,
+                                      &one, phi, B, B * n, mat, n, n * n, &zero,
+                                      product, B, B * n, blocks_)
+            != CUBLAS_STATUS_SUCCESS)
+            throw std::runtime_error("RKS density GEMM");
+        density_rows<<<blocks_, B, 0, stream>>>(
+            n, phi, product, rho + spin * rows, beta != nullptr);
+    }
+    if (beta)
+        xc::xc_lsda_spin_grid(cpu::xc::XCType::LSDA, rho, rho + rows, v,
+                              v + rows, eps, rows, stream);
+    else
+        xc::xc_lsda_grid(rho, v, eps, rows, stream);
     size_t bytes = scratch_.size();
-    ATV_CUDA_CHECK(cub::DeviceReduce::Sum(scratch_.data().get(), bytes, rho,
-                                          totals, rows, stream));
+    for (int spin = 0; spin < (beta ? 2 : 1); ++spin) {
+        weight_rows<<<blocks_, B, 0, stream>>>(
+            n, weight_.data().get(), rho + spin * rows, spin ? nullptr : eps,
+            v + spin * rows, phi, product, beta ? rho + rows : nullptr);
+        ATV_CUDA_CHECK(cub::DeviceReduce::Sum(scratch_.data().get(), bytes,
+                                              rho + spin * rows,
+                                              totals + 2 * spin, rows, stream));
+        if (cublasDgemmStridedBatched(blas, CUBLAS_OP_T, CUBLAS_OP_N, n, n, B,
+                                      &one, phi, B, B * n, product, B, B * n,
+                                      &zero, mat, n, n * n, blocks_)
+            != CUBLAS_STATUS_SUCCESS)
+            throw std::runtime_error("RKS potential GEMM");
+        assemble<<<n * n, B, 0, stream>>>(n, blocks_, inverse_.data().get(),
+                                          mat, spin ? vbeta : potential);
+    }
     ATV_CUDA_CHECK(cub::DeviceReduce::Sum(scratch_.data().get(), bytes, eps,
                                           totals + 1, rows, stream));
-    if (cublasDgemmStridedBatched(blas, CUBLAS_OP_T, CUBLAS_OP_N, n, n, B, &one,
-                                  phi, B, B * n, product, B, B * n, &zero, mat,
-                                  n, n * n, blocks_)
-        != CUBLAS_STATUS_SUCCESS)
-        throw std::runtime_error("RKS potential GEMM");
-    assemble<<<n * n, B, 0, stream>>>(n, blocks_, inverse_.data().get(), mat,
-                                      potential);
     ATV_CUDA_CHECK(cudaGetLastError());
 }
 } // namespace ATV::cuda::scf::internal

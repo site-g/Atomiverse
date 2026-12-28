@@ -5,14 +5,16 @@
 #include <atomiverse/cuda/device/compat/thrust/device_vector.h>
 
 namespace ATV::cuda::scf::internal {
-/// Geometry-fixed restricted quadrature and its stream-local contraction scratch.
+/// Geometry-fixed molecular quadrature and its stream-local contraction scratch.
 class LsdaGrid {
   public:
     void build(const cpu::scf::native::Atom* atoms, const SCFWorkspace& ws,
-               cudaStream_t stream);
+               cudaStream_t stream, bool polarized = false);
     // Total AO density in, symmetric Vxc and [Ngrid, Exc] out.
+    // With beta, report [Nalpha, Exc, Nbeta]. Both panels share GEMM scratch.
     void integrate(const double* density, double* potential, double* totals,
-                   cublasHandle_t blas, cudaStream_t stream);
+                   cublasHandle_t blas, cudaStream_t stream,
+                   const double* beta = nullptr, double* vbeta = nullptr);
 
   private:
     int n_ = 0, blocks_ = 0;
