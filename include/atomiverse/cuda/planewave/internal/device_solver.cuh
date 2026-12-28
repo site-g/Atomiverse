@@ -380,7 +380,8 @@ class DeviceBandSolver {
     void begin_capture(cudaGraph_t graph, cudaGraphNode_t dependency = nullptr);
     void end_capture();
     void append_sweep(cudaGraph_t graph);
-    void enqueue_sweep();
+    void enqueue_sweep(cudaGraph_t graph = nullptr);
+    void project_ritz(int width);
     std::vector<cudaGraphExec_t> sweeps_;
     double tolerance_;
     unsigned char* d_blas_work_ = nullptr;

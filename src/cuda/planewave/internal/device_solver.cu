@@ -538,6 +538,15 @@ __global__ void prepare_expansion(DavidsonState* state, int ng, int bands,
 }
 
 #if CUDART_VERSION >= 12040
+// The active prefix includes holes from rejected guesses. Rank here is
+// the physical storage extent, not the number of independent directions.
+__global__ void select_projection(const DavidsonState* state, int lower,
+                                  int upper,
+                                  cudaGraphConditionalHandle handle) {
+    cudaGraphSetConditional(handle,
+                            lower < state->active && state->active <= upper);
+}
+
 __global__ void begin_sweep(cudaGraphConditionalHandle handle) {
     cudaGraphSetConditional(handle, 1);
 }
@@ -612,6 +621,16 @@ inline int panel_capacity(int ng, int seeds, int bands) {
     if (ng <= 2 * std::max(seeds, 8 * bands))
         return ng;
     return std::max(seeds + 2 * bands, 4 * bands);
+}
+
+// A successful predictor uses the cached Ritz block and at most two
+// corrections. Retain the full restart capacity for independent solves.
+template <class Visit>
+void projection_widths(int bands, int capacity, Visit visit) {
+    for (int width = bands; width < capacity && width <= 3 * bands;
+         width += bands)
+        visit(width);
+    visit(capacity);
 }
 
 __global__ void commit_ritz(const DavidsonState* state, int ng, int bands,
@@ -1342,14 +1361,23 @@ void DeviceBandSolver::ensure_subspace_capacity(int ng, int cap) {
         check_projection_solver(cusolverDnCreateParams(&params_));
         d_info_ = device_alloc<int>(1);
     }
-    size_t host = 0, bytes = 0;
-    check_projection_solver(cusolverDnXsyevBatched_bufferSize(
-        solver_, params_, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_UPPER, cap,
-        CUDA_C_64F, d_hs_, cap, CUDA_R_64F, d_eig_, CUDA_C_64F, &bytes, &host,
-        1));
-    if (host)
-        throw std::runtime_error(
-            "PW projection requires device-only workspace");
+    // Workspace size can jump at a cuSOLVER algorithm crossover. Query
+    // each captured order, including the ragged end of each k sphere.
+    size_t bytes = 0;
+    auto reserve = [&](int width) {
+        size_t host = 0, device = 0;
+        check_projection_solver(cusolverDnXsyevBatched_bufferSize(
+            solver_, params_, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_UPPER,
+            width, CUDA_C_64F, d_hs_, width, CUDA_R_64F, d_eig_, CUDA_C_64F,
+            &device, &host, 1));
+        if (host)
+            throw std::runtime_error(
+                "PW projection requires device-only workspace");
+        bytes = std::max(bytes, device);
+    };
+    for (int k = 0; k < n_kpts_; ++k)
+        projection_widths(
+            n_bands_, panel_capacity(k_ng_[k], k_nsub_[k], n_bands_), reserve);
     if (bytes > eigen_bytes_) {
         device_free(d_eigen_work_);
         d_eigen_work_ = device_alloc<unsigned char>(bytes);
@@ -1868,7 +1896,7 @@ void DeviceBandSolver::append_sweep(cudaGraph_t graph) {
     ATV_CUDA_CHECK(cudaGraphAddNode(&node, graph, dependencies.data(), nullptr,
                                     count, &sweep));
     begin_capture(sweep.conditional.phGraph_out[0]);
-    enqueue_sweep();
+    enqueue_sweep(sweep.conditional.phGraph_out[0]);
     auto* panel = reinterpret_cast<DavidsonState*>(d_state_);
     repeat_sweep<<<1, 1, 0, stream_>>>(panel, inner);
     end_capture();
@@ -1957,33 +1985,17 @@ void DeviceBandSolver::capture_sweep() {
 #if CUDART_VERSION >= 12040
     cudaGraph_t graph = nullptr;
     ATV_CUDA_CHECK(cudaGraphCreate(&graph, 0));
-    bool capturing = false;
-    cudaGraph_t captured = nullptr;
     try {
-        cudaGraphConditionalHandle handle;
-        ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
-            &handle, graph, 1, cudaGraphCondAssignDefault));
-        cudaGraphNodeParams params{};
-        params.type = cudaGraphNodeTypeConditional;
-        params.conditional.handle = handle;
-        params.conditional.type = cudaGraphCondTypeWhile;
-        params.conditional.size = 1;
-        cudaGraphNode_t loop;
-        ATV_CUDA_CHECK(
-            cudaGraphAddNode(&loop, graph, nullptr, nullptr, 0, &params));
-        ATV_CUDA_CHECK(cudaStreamBeginCaptureToGraph(
-            stream_, params.conditional.phGraph_out[0], nullptr, nullptr, 0,
-            cudaStreamCaptureModeThreadLocal));
-        capturing = true;
-        enqueue_sweep();
-        repeat_sweep<<<1, 1, 0, stream_>>>(
-            reinterpret_cast<DavidsonState*>(d_state_), handle);
-        capturing = false;
-        ATV_CUDA_CHECK(cudaStreamEndCapture(stream_, &captured));
+        begin_capture(graph);
+        append_sweep(graph);
+        end_capture();
         ATV_CUDA_CHECK(cudaGraphInstantiate(&sweeps_[bound_k_], graph, 0));
     } catch (...) {
-        if (capturing)
+        if (capturing_) {
+            cudaGraph_t captured{};
             cudaStreamEndCapture(stream_, &captured);
+            capturing_ = false;
+        }
         cudaGraphDestroy(graph);
         throw;
     }
@@ -1991,10 +2003,8 @@ void DeviceBandSolver::capture_sweep() {
 #endif
 }
 
-void DeviceBandSolver::enqueue_sweep() {
+void DeviceBandSolver::project_ritz(int n_sub) {
     const int ng = ng_, nb = n_bands_;
-    const int capacity = panel_capacity(ng, n_sub0_, nb);
-    const int n_sub = capacity;
     auto* state = reinterpret_cast<DavidsonState*>(d_state_);
     const cuDoubleComplex c_one{1.0, 0.0}, c_zero{0.0, 0.0};
     // Subspace Hamiltonian Hs = Vᴴ (HV)
@@ -2032,6 +2042,47 @@ void DeviceBandSolver::enqueue_sweep() {
                     reinterpret_cast<const cuDoubleComplex*>(d_hs_), n_sub,
                     &c_zero, reinterpret_cast<cuDoubleComplex*>(d_hritz_), ng),
         "Zgemm Hritz");
+}
+
+void DeviceBandSolver::enqueue_sweep(cudaGraph_t graph) {
+    const int ng = ng_, nb = n_bands_;
+    const int capacity = panel_capacity(ng, n_sub0_, nb);
+    auto* state = reinterpret_cast<DavidsonState*>(d_state_);
+#if CUDART_VERSION >= 12040
+    if (graph && capacity > nb) {
+        // Exactly one IF runs. Keep the projection, diagonalization and
+        // both rotations together so the leading dimension never crosses
+        // a branch boundary. The residual always consumes nb Ritz vectors.
+        int lower = 0;
+        projection_widths(nb, capacity, [&](int width) {
+            cudaGraphConditionalHandle handle;
+            ATV_CUDA_CHECK(cudaGraphConditionalHandleCreate(
+                &handle, graph, 0, cudaGraphCondAssignDefault));
+            select_projection<<<1, 1, 0, stream_>>>(state, lower, width,
+                                                    handle);
+            cudaStreamCaptureStatus status;
+            const cudaGraphNode_t* tails = nullptr;
+            size_t count = 0;
+            ATV_CUDA_CHECK(cudaStreamGetCaptureInfo(
+                stream_, &status, nullptr, nullptr, &tails, nullptr, &count));
+            cudaGraphNodeParams branch{};
+            branch.type = cudaGraphNodeTypeConditional;
+            branch.conditional.type = cudaGraphCondTypeIf;
+            branch.conditional.size = 1;
+            branch.conditional.handle = handle;
+            cudaGraphNode_t node;
+            ATV_CUDA_CHECK(
+                cudaGraphAddNode(&node, graph, tails, nullptr, count, &branch));
+            end_capture();
+            begin_capture(branch.conditional.phGraph_out[0]);
+            project_ritz(width);
+            end_capture();
+            begin_capture(graph, node);
+            lower = width;
+        });
+    } else
+#endif
+        project_ritz(capacity);
 
     commit_ritz<<<n_blocks(ng * nb), kBlock, 0, stream_>>>(
         state, ng, nb, d_trial_, d_eig_, d_ritz_, d_spectrum_);
