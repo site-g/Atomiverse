@@ -106,13 +106,29 @@ uhf_nuclear_repulsion_pairs_kernel(double* __restrict__ v_nuc_out,
         atomicAdd(v_nuc_out, block_sum);
 }
 
+// Each column contains every bra for one ket pair. Test stored values
+// directly so this introduces no additional integral screening threshold.
+__global__ void mark_nonzero_eri_pairs(const prec_t* ERI, prec_t* active,
+                                       int nn) {
+    const int pair = blockIdx.x;
+    bool nonzero = false;
+    for (int bra = threadIdx.x; bra < nn; bra += blockDim.x) {
+        if (ERI[bra + pair * nn] != 0) {
+            nonzero = true;
+            break;
+        }
+    }
+    const int any = __syncthreads_or(nonzero);
+    if (threadIdx.x == 0)
+        active[pair] = any;
+}
+
 /// F^σ_ij = H_ij + Σ_kl (ij|kl)(Pα+Pβ)_kl − Σ_kl (ik|jl) P^σ_kl.
-__global__ void uhf_build_fock_kernel(prec_t* __restrict__ Fa,
-                                      prec_t* __restrict__ Fb,
-                                      const prec_t* __restrict__ H,
-                                      const prec_t* __restrict__ Pa,
-                                      const prec_t* __restrict__ Pb,
-                                      const prec_t* __restrict__ ERI, int n) {
+__global__ void uhf_build_fock_kernel(
+    prec_t* __restrict__ Fa, prec_t* __restrict__ Fb,
+    const prec_t* __restrict__ H, const prec_t* __restrict__ Pa,
+    const prec_t* __restrict__ Pb, const prec_t* __restrict__ ERI,
+    const prec_t* __restrict__ active, int n) {
     // Real spin densities are symmetric. Swapping k and l in K_ji and
     // exchanging the ERI pairs gives K_ij. Contract one triangle for both
     // spins, keeping i contiguous across lanes for the two ERI reads.
@@ -127,16 +143,17 @@ __global__ void uhf_build_fock_kernel(prec_t* __restrict__ Fa,
     work_t ka = work_t(0);
     work_t kb = work_t(0);
     for (int l = 0; l < n; ++l) {
+        const bool exchange = active[j + l * n] != 0;
         const int base_ij_l = ij + l * n3;
         for (int k = 0; k < n; ++k) {
-            const work_t pa = static_cast<work_t>(Pa[k + l * n]);
-            const work_t pb = static_cast<work_t>(Pb[k + l * n]);
-            const work_t eri_j = static_cast<work_t>(ERI[base_ij_l + k * n2]);
-            const work_t eri_k =
-                static_cast<work_t>(ERI[i + k * n + j * n2 + l * n3]);
-            jtot += (pa + pb) * eri_j;
-            ka += pa * eri_k;
-            kb += pb * eri_k;
+            const int kl = k + l * n;
+            if (active[kl] != 0)
+                jtot += (Pa[kl] + Pb[kl]) * ERI[base_ij_l + k * n2];
+            if (exchange) {
+                const work_t eri_k = ERI[i + k * n + j * n2 + l * n3];
+                ka += Pa[kl] * eri_k;
+                kb += Pb[kl] * eri_k;
+            }
         }
     }
     const work_t h = static_cast<work_t>(H[ij]);
@@ -374,6 +391,11 @@ void UHFFockDevice::build(const SolverContext& ctx, SCFWorkspace& ws,
     work_t one = work_t(1);
     detail::axpy(handle, nn, &one, d_V_, 1, ws.Hcore, 1);
 
+    // Hcore now owns the kinetic contribution. Reuse its setup buffer
+    // for the pair mask throughout this solve.
+    mark_nonzero_eri_pairs<<<nn, cuda::kDefaultBlock, 0, stream>>>(ws.ERI, d_T_,
+                                                                   nn);
+
     cusolverDnHandle_t solver;
     cusolverDnCreate(&solver);
     cusolverDnSetStream(solver, stream);
@@ -427,7 +449,7 @@ void UHFFockDevice::step(const SolverContext& ctx, SCFWorkspace& ws,
     constexpr int threads = 64;
     const dim3 blocks(cuda::grid_size(n, threads), n);
     uhf_build_fock_kernel<<<blocks, threads, 0, stream>>>(
-        ws.work, beta.work, ws.Hcore, ws.P, beta.P, ws.ERI, n);
+        ws.work, beta.work, ws.Hcore, ws.P, beta.P, ws.ERI, d_T_, n);
 
     const work_t one = work_t(1);
     const work_t zero = work_t(0);
