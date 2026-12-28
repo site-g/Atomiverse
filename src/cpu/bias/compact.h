@@ -126,6 +126,23 @@ struct TuplePositions {
 inline thread_local TuplePositions tuple_positions{};
 
 template <int N>
+[[gnu::always_inline]] inline void
+evaluate_tuple(const Frame& frame, const double (&r)[N][3], bool derivatives,
+               ATV::bias::internal::Geometry& geometry) {
+    if (!ATV::bias::internal::evaluate(
+            r,
+            [&](double& dx, double& dy, double& dz) {
+                frame.box.min_image(dx, dy, dz);
+            },
+            derivatives, geometry,
+            ATV::bias::internal::GeometryFilter{Lattice{frame.box}}))
+        throw std::runtime_error(
+            N == 2   ? "DistanceCV: zero separation"
+            : N == 3 ? "AngleCV: zero bond length"
+                     : "DihedralCV: colinear dihedral (undefined φ)");
+}
+
+template <int N>
 [[gnu::always_inline]] inline Tuple
 compact(const Frame& frame, const TagInt (&tags)[N], int (&rows)[N],
         std::uint64_t& revision, bool derivatives,
@@ -157,17 +174,7 @@ compact(const Frame& frame, const TagInt (&tags)[N], int (&rows)[N],
         r[i][1] = y[row];
         r[i][2] = z[row];
     }
-    if (!ATV::bias::internal::evaluate(
-            r,
-            [&](double& dx, double& dy, double& dz) {
-                frame.box.min_image(dx, dy, dz);
-            },
-            derivatives, result.geometry,
-            ATV::bias::internal::GeometryFilter{Lattice{frame.box}}))
-        throw std::runtime_error(
-            N == 2   ? "DistanceCV: zero separation"
-            : N == 3 ? "AngleCV: zero bond length"
-                     : "DihedralCV: colinear dihedral (undefined φ)");
+    evaluate_tuple(frame, r, derivatives, result.geometry);
     return result;
 }
 

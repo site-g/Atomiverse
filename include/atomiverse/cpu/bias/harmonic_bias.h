@@ -15,6 +15,9 @@ namespace cpu {
 namespace bias {
 
 class RmsdCV;
+namespace internal {
+class HarmonicBatch;
+}
 
 /// @brief Harmonic restraint. Built-in distance, angle, dihedral and RMSD CVs also
 /// contribute the requested virial. The signed torsion displacement is unwrapped.
@@ -36,6 +39,7 @@ class HarmonicBias : public cpu::Bias {
     double last_bias_energy() const { return last_u_; }
 
   private:
+    friend class internal::HarmonicBatch;
     std::unique_ptr<CollectiveVariable> cv_;
     double k_;
     double center_;

@@ -17,6 +17,9 @@
 /// launcher TaskSpec path stays byte-compatible. ``MdHandle`` materializes the
 /// real C++ components on each setter and records the mirror entry.
 
+#ifdef ATV_HAS_PATH
+#include "atomiverse/cpu/bias/internal/harmonic_batch.h"
+#endif
 #include "atomiverse/cpu/electrodes/charging_work.h"
 #include "capture_stats.h"
 #include "deform_setter.h"
@@ -171,6 +174,9 @@ struct MdHandle {
     std::optional<cpu::md::VirtualSites> sites;
     python::SoftTerms soft_terms;
     bool charging_work = false;
+#ifdef ATV_HAS_PATH
+    ATV::cpu::bias::internal::HarmonicBatch windows;
+#endif
     cpu::md::MD driver;
     std::vector<MDComponentEntry> mirror;
 
@@ -2097,6 +2103,17 @@ void bind_md(nb::module_& m) {
             self.set_local_evaluator(slab, "ewald/2d", true);
         },
         nb::arg("evaluator"), nb::keep_alive<1, 2>());
+#ifdef ATV_HAS_PATH
+    md.def(
+        "set_evaluator",
+        [](MdHandle& self, cpu::bias::HarmonicBias& window) {
+            self.require_configurable_("set_evaluator");
+            if (self.windows.empty())
+                self.set_local_evaluator(self.windows, "harmonic_bias");
+            self.windows.append(window);
+        },
+        nb::arg("comp"), nb::keep_alive<1, 2>());
+#endif
     bind_evaluator_setters(
         md,
         // set_evaluator_pw — the MD reading of the same component.

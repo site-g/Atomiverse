@@ -571,6 +571,7 @@ if(ATV_BUILD_PATH)
         src/cpu/bias/dihedral_cv.cpp
         src/cpu/bias/rmsd_cv.cpp
         src/cpu/bias/harmonic_bias.cpp
+        src/cpu/bias/internal/harmonic_batch.cpp
         src/cpu/bias/metadynamics_1d.cpp
         src/cpu/bias/metadynamics.cpp
     )

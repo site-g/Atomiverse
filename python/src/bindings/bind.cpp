@@ -8,6 +8,9 @@
 /// Per-domain init functions are compiled only when the matching
 /// ATV_BUILD_* product module is ON (see cmake/AtvProductModules.cmake).
 
+#ifdef ATV_HAS_PATH
+#include "atomiverse/cpu/bias/internal/harmonic_batch.h"
+#endif
 #include "atomiverse/cpu/component/component.h"
 #include "atomiverse/cpu/driver/driver_node.h"
 #include "atomiverse/cpu/evaluate/single_point.h"
@@ -257,6 +260,9 @@ NB_MODULE(_atomiverse, m) {
         bool charging_work = false;
 #endif
         ATV::cpu::internal::EvaluationIndex previous_index;
+#ifdef ATV_HAS_PATH
+        ATV::cpu::bias::internal::HarmonicBatch windows;
+#endif
         ATV::cpu::Evaluate driver;
     };
     nb::class_<EvaluateHandle> evaluate(m, "_Evaluate");
@@ -357,6 +363,15 @@ NB_MODULE(_atomiverse, m) {
         .def(
             "set_evaluator",
             [](EvaluateHandle& self, ATV::cpu::Component& method) {
+#ifdef ATV_HAS_PATH
+                if (auto* bias =
+                        dynamic_cast<ATV::cpu::bias::HarmonicBias*>(&method)) {
+                    if (self.windows.empty())
+                        self.driver.set_evaluator_ref(self.windows);
+                    self.windows.append(*bias);
+                    return;
+                }
+#endif
                 self.driver.set_evaluator_ref(method);
 #ifdef ATV_HAS_HF
                 if (dynamic_cast<ATV::cpu::QmmmElectrostatic*>(&method)) {
