@@ -354,7 +354,6 @@ __global__ void gather_vectors(BlockJacobi b, int n, double* c,
 } // namespace
 
 void NddoWorkspace::setup_solver() {
-    std::size_t total = 0;
     if (n <= capture_limit) {
         check_solver(cusolverDnCreateParams(&solver_params));
         std::size_t host_bytes = 0;
@@ -362,7 +361,6 @@ void NddoWorkspace::setup_solver() {
             solver, solver_params, CUSOLVER_EIG_MODE_VECTOR,
             CUBLAS_FILL_MODE_LOWER, n, CUDA_R_64F, c, n, CUDA_R_64F,
             eigenvalues, CUDA_R_64F, &eigen_bytes, &host_bytes, 1));
-        total = eigen_bytes;
         if (host_bytes)
             throw std::runtime_error(
                 "CUDA NDDO requires a device-only eigensolver");
@@ -378,16 +376,17 @@ void NddoWorkspace::setup_solver() {
             solver, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_LOWER, width, c,
             width, eigenvalues, &work_size, pivot_params, batches));
         eigen_bytes = sizeof(double) * work_size;
-        total =
-            BlockJacobi::blas_offset(n, eigen_bytes) + BlockJacobi::blas_bytes;
         cudaStream_t stream;
         check_blas(cublasGetStream(blas, &stream));
         initialize_basis<<<dim3(grid_size(n), n), kDefaultBlock, 0, stream>>>(
             n, c);
         ATV_CUDA_CHECK(cudaGetLastError());
     }
-    if (total)
-        ATV_CUDA_CHECK(device_malloc(&eigen_work, total));
+    // Both restricted solvers use the same commutator history and BLAS
+    // scratch. The Jacobi buffers double as Pulay temporaries.
+    const auto total =
+        BlockJacobi::blas_offset(n, eigen_bytes) + BlockJacobi::blas_bytes;
+    ATV_CUDA_CHECK(device_malloc(&eigen_work, total));
 }
 
 void NddoWorkspace::diagonalize_restricted(cudaStream_t stream) {
@@ -569,12 +568,10 @@ void NddoWorkspace::capture(const cuda::Frame& frame, cudaStream_t stream) {
     invalidate_graph();
     // cublasSetStream resets the workspace on every build. Supply the
     // Gram product scratch after that reset and before entering capture.
-    if (n > capture_limit)
-        check_blas(cublasSetWorkspace(
-            blas,
-            eigen_work
-                + BlockJacobi::blas_offset(n, eigen_bytes) / sizeof(double),
-            BlockJacobi::blas_bytes));
+    check_blas(cublasSetWorkspace(
+        blas,
+        eigen_work + BlockJacobi::blas_offset(n, eigen_bytes) / sizeof(double),
+        BlockJacobi::blas_bytes));
     auto capture_loop = [&](cudaGraphExec_t& executable, bool response) {
         cudaGraph_t definition = nullptr;
         ATV_CUDA_CHECK(cudaGraphCreate(&definition, 0));
@@ -614,9 +611,9 @@ void NddoWorkspace::capture(const cuda::Frame& frame, cudaStream_t stream) {
             };
             if (!response) {
                 append(cudaGraphCondTypeWhile, [&](auto loop) {
-                    if (n > capture_limit) {
-                        // Only the large block Jacobi path needs acceleration.
-                        // Its temporary matrices are idle until diagonalization.
+                    {
+                        // Extrapolate before either eigensolver. Energy and
+                        // residual checks still use the physical Fock matrix.
                         auto* storage =
                             eigen_work + eigen_bytes / sizeof(double);
                         BlockJacobi b(n, storage);
